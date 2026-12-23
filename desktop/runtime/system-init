@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+# This directory is a private, per-project Docker volume, not the user-writable home.
+idfile=/var/lib/aicage/machine-id
+if [[ ! -e $idfile ]]; then
+    tmp=$(mktemp /var/lib/aicage/id.XXXXXX)
+    tr -d '-' </proc/sys/kernel/random/uuid >"$tmp"
+    chmod 444 "$tmp"
+    ln "$tmp" "$idfile" || test -e "$idfile"
+    rm "$tmp"
+fi
+grep -qxE '[0-9a-f]{32}' "$idfile"
+install -m444 "$idfile" /etc/machine-id
+ln -sfn /etc/machine-id /var/lib/dbus/machine-id
+# Preserve Docker's embedded resolver for A queries and internal service names.
+if [[ ${DNS_IPV4_ONLY:-true} == true ]]; then
+    printf 'nameserver 127.0.0.1\noptions ndots:0 no-aaaa\n' > /etc/resolv.conf
+fi

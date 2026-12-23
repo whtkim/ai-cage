@@ -1,0 +1,74 @@
+# AICage 本地桌面
+
+在 macOS 上启动 Docker Desktop，在项目根目录执行 `make up`，等待数秒，
+用 Chrome 访问 http://127.0.0.1:3000/ 或执行 `make open`。
+
+使用 LinuxServer Webtop（Debian XFCE + Selkies）。默认无登录密码，仅绑定本机回环地址。
+不要将端口转发到外网。可复制 .env.example 为 .env 修改端口和时区，再执行 `make up`。
+
+- `make status` / `make logs`：查看状态和日志
+- `make shell`：以桌面用户进入终端
+- `make restart`：重启桌面，会结束当前会话
+- `make down`：停止并移除容器，保留 /config 数据卷
+- `make build`：构建镜像
+
+重建前保存工作。用户目录 /config 和机器标识 /var/lib/aicage 分卷持久化，系统软件请写入 desktop/Dockerfile。
+不要使用 docker compose down -v，除非打算删除桌面数据。
+
+## V0.2 中文桌面
+
+修改 .env 后执行 `make up`（先保存工作），浏览器重新加载。仅 restart 不会更新环境变量。
+运行 `make check` 检查服务中的字体、输入模块、分辨率和 XFCE。浏览器端需另测。
+
+- 默认 INPUT_MODE=host，在 Mac 切换拼音，直接向 Mousepad 输入文字。INPUT_SYNC=true
+  为 GTK 3 启用 X11 Unicode 同步。遇到兼容问题可设为 false，Qt 和 GTK 4 不走此模块。
+- INPUT_MODE=fcitx5 改用 Linux 拼音。Mac 切到英文，Linux 中 Ctrl+Space 切换；
+  如果 macOS 拦截快捷键，使用 Linux 托盘输入法菜单。已有 Fcitx5 profile 保留。
+- Chrome 打开 http://127.0.0.1:3000/ 后，按需允许该站点使用剪贴板。
+  页面有焦点时在 Mousepad 和 Mac 编辑器之间用 Cmd+C / Cmd+V 测试多行文本；
+  终端使用菜单或 Ctrl+Shift+C/V。若浏览器限制自动同步，使用左侧剪贴板面板。
+  开启同步会在宿主机和桌面间传递复制的文本，包括敏感内容。可设 CLIPBOARD_ENABLED=false 关闭。
+- DESKTOP_SCALE=2 为 Retina，普通屏或高负载时改为 1。保持浏览器缩放 100%；
+  连接后 make check 显示的屏幕宽高应接近网页视口宽高乘以倍率。DESKTOP_FPS 默认 60，
+  DESKTOP_CRF 默认 20。浏览器已保存的串流偏好可能覆盖初始值。
+- 不挂载 Mac 文件夹；中文字体、输入模块和 Mousepad 随镜像安装，个人文件仍在 /config。
+
+## Chrome 与桌面快捷方式
+
+桌面上的 Chrome 使用官方稳定版，Terminal 启动 xfce4-terminal。File System 和 Trash 仅隐藏图标。
+首次登录时 aicage-launchers 会在 /config/Desktop 创建快捷方式；不会在每次重启时恢复用户已删除的图标。
+应用菜单仅显示图标。Chrome 的产品名和浏览器内部品牌不变。
+
+docker/chrome.json 以 https://github.com/moby/profiles/blob/main/seccomp/default.json 为基础，
+追加 4 条受参数限制的 clone/unshare 规则，让 Chrome 在 amd64/arm64 桌面使用命名空间沙箱。
+规则作用于整个 desktop 容器，未授予 SYS_ADMIN，也未关闭 Chrome 沙箱。升级 Docker 时需复核此配置。
+若要回退，删除 compose.yaml 的 security_opt 配置并重新创建容器；届时 Chrome 可能无法启动。
+
+## 剪贴板、文件传输、实例设置
+
+浏览器建议使用 Mac 原生 Chrome，访问 http://127.0.0.1:3000/ 后点击桌面并允许站点剪贴板权限。
+浏览器已保存的偏好可能覆盖初始值。若不同步，打开左侧「剪贴板」，检查发送、接收、无缝同步和图像支持。
+不要在不信任的桌面开启自动同步。剪贴板可能包含密码。终端粘贴含换行的命令前请核对内容。
+
+- 文本：Mac 复制 → 桌面应用 Cmd+V；反向在桌面 Ctrl+C → Mac Cmd+V。
+  终端使用 Ctrl+Shift+C/V 或菜单。内置浏览器的模拟按键不代表原生 Cmd+V。
+- 图像：CLIPBOARD_IMAGES=true。优先使用 PNG 截图和支持粘贴图片的应用。单张图片按图像处理。
+- 普通文件：若浏览器通过 paste 事件提供文件，Cmd+V 上传到 Linux 的 ~/Transfers/Paste-…。
+  反向可在 Linux 文件管理器将文件复制到 ~/Transfers，再用网页侧栏「文件」下载。
+  FILE_TRANSFERS=upload,download；可只开 upload、download 或设 none。关闭 CLIPBOARD_ENABLED
+  不会单独关闭侧栏文件传输。目录上传和大文件优先使用侧栏。
+- Finder 文件剪贴板：在 **Mac 项目目录** 运行以下命令，需要 Python 3、Xcode Command Line Tools 和 Docker。
+  - Finder 复制普通文件 → make files-in → Linux 文件管理器中用「编辑 → 粘贴」。
+    不要再用浏览器快捷键重复上传。临时副本存于 Linux ~/Transfers/。
+  - Linux 文件管理器复制 /config 下的文件 → make files-out → Finder Cmd+V。
+    Mac 副本存于 ~/Downloads/AICage/。仅在命令执行时处理文件列表，不监听，不共享整块磁盘。
+  - 每批最多 64 个普通文件且合计不超过 128 MiB。仅复制内容和文件名，不保留执行权限。
+    同批文件名需唯一，不支持文件夹。粘贴后按需清理两端中转目录。
+
+.env 中 DESKTOP_LANG 支持 en_US.UTF-8、zh_CN.UTF-8；TZ 示例 Asia/Shanghai、Asia/Tokyo。
+DESKTOP_HOSTNAME 是容器主机名，不改变用户名和网址。每个 Compose 项目使用独立 desktop-identity 卷，
+第一次启动生成 machine-id；后续加载同一值，D-Bus 与系统一致。更改 hostname 不重置 machine-id。
+常规重建保留两个卷，down -v 会删除二者。不要把同一个标识卷挂给不同实例。
+DNS_IPV4_ONLY=true 时，系统解析器使用回环 DNS 转发器过滤 AAAA，A 查询经 Docker DNS。
+应用自带的 DoH/自定义 DNS 不在系统解析器范围内。false 恢复 Docker DNS，不会开启 IPv6 接口。
+修改配置后 make up 并刷新网页。Selkies 客户端补丁依赖当前版本的代码结构，升级底座时需复测。

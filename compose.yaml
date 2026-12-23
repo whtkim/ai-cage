@@ -1,0 +1,57 @@
+name: aicage
+services:
+  desktop:
+    build: ./desktop
+    hostname: "${DESKTOP_HOSTNAME:-aicage}"
+    image: aicage-desktop:local
+    # Moby default + four namespace rules for the Chrome sandbox.
+    security_opt:
+      - seccomp=./docker/chrome.json
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+      net.ipv6.conf.lo.disable_ipv6: "1"
+    ports:
+      - "127.0.0.1:${DESKTOP_PORT:-3000}:3000"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-Asia/Shanghai}
+      LANG: "${DESKTOP_LANG:-en_US.UTF-8}"
+      LC_ALL: "${DESKTOP_LANG:-en_US.UTF-8}"
+      LANGUAGE: "${DESKTOP_LANG:-en_US.UTF-8}"
+      DNS_IPV4_ONLY: "${DNS_IPV4_ONLY:-true}"
+      TITLE: AICage
+      SELKIES_ALLOWED_ORIGINS: "http://127.0.0.1:${DESKTOP_PORT:-3000}"
+      SELKIES_COMMAND_ENABLED: "false"
+      SELKIES_MAC_CMD_AS_CTRL: "${MAC_CMD_AS_CTRL:-true}"
+      INPUT_MODE: "${INPUT_MODE:-host}"
+      INPUT_SYNC: "${INPUT_SYNC:-true}"
+      DESKTOP_SCALE: "${DESKTOP_SCALE:-2}"
+      SELKIES_WEB_ROOT: "/opt/aicage/web-${DESKTOP_SCALE:-2}"
+      SELKIES_ENABLE_CLIPBOARD: "${CLIPBOARD_ENABLED:-true}"
+      SELKIES_CLIPBOARD_SEAMLESS: "true"
+      SELKIES_CLIPBOARD_SEND: "true"
+      SELKIES_CLIPBOARD_RECEIVE: "true"
+      SELKIES_ENABLE_BINARY_CLIPBOARD: "${CLIPBOARD_IMAGES:-true}"
+      SELKIES_FILE_TRANSFERS: "${FILE_TRANSFERS:-upload,download}"
+      SELKIES_FILE_MANAGER_PATH: /config/Transfers
+      SELKIES_USE_CSS_SCALING: "false"
+      SELKIES_SCALING_DPI: "96"
+      SELKIES_VIDEO_CRF: "${DESKTOP_CRF:-20},5-50"
+      SELKIES_VIDEO_PAINTOVER_CRF: "12,5-50"
+      SELKIES_VIDEO_FULLCOLOR: "true"
+      SELKIES_CPU_ENCODE_THREADING: "true"
+      SELKIES_JPEG_QUALITY: "92,1-100"
+      SELKIES_PAINT_OVER_JPEG_QUALITY: "100,1-100"
+      SELKIES_USE_BROWSER_CURSORS: "true"
+      SELKIES_ENCODER: "h264enc,jpeg"
+      SELKIES_FRAMERATE: "${DESKTOP_FPS:-60},8-120"
+    shm_size: "2gb"
+    volumes:
+      - desktop-data:/config
+      - desktop-identity:/var/lib/aicage
+    restart: unless-stopped
+volumes:
+  desktop-data:
+  desktop-identity:

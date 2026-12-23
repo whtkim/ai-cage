@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=AICage Display
+Exec=/usr/local/bin/aicage-display

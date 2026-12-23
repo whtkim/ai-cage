@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1920 1080">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#081732"/><stop offset=".54" stop-color="#345b91"/><stop offset=".84" stop-color="#92b4d0"/><stop offset="1" stop-color="#efbaa9"/></linearGradient>
+ <radialGradient id="glow"><stop stop-color="#baedff" stop-opacity=".55"/><stop offset="1" stop-color="#8adfff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="water" x2="0" y2="1"><stop stop-color="#5487a8"/><stop offset=".55" stop-color="#173b60"/><stop offset="1" stop-color="#09192e"/></linearGradient>
+ <linearGradient id="rock" x2=".3" y2="1"><stop stop-color="#213457"/><stop offset="1" stop-color="#47769c"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1920V710H0Z"/>
+<circle cx="1280" cy="333" r="335" fill="url(#glow)"/>
+<circle cx="1280" cy="333" r="57" fill="#e7f7ff"/>
+<path stroke="#d9f0ff" stroke-width="3" stroke-linecap="round" d="M524 183h0m184 156h0m101-254h0m61 121h0m245 46h0m-27-134h0m358 93h0m-63-144h0m213 216h0m72-191h0M630 237h0m-304-70h0m585 217h0"/>
+<path fill="#718fb3" d="M0 651L626 497 759 553 929 479 1002 518 1110 486 1186 522 1390 444 1550 516 1920 405V720H0Z"/>
+<path fill="url(#rock)" d="M0 490L312 388 441 447 570 412 628 451 687 457 819 562 937 615 1078 571 1153 594 1341 511 1425 495 1580 377 1680 461 1830 390 1920 426V721H0Z"/>
+<path fill="#87accb" d="M1580 377L1425 495 1524 451 1566 424 1556 448 1609 421 1642 429ZM570 412L441 447 519 444 547 432 532 453 586 437 628 451Z"/>
+<path fill="#1f4066" d="M0 376L271 499 433 516 630 630 773 650 877 711H0ZM1920 452L1720 514 1613 582 1392 612 1156 710H1920Z"/>
+<path fill="url(#water)" d="M0 705H1920V1080H0Z"/>
+<path fill="#abdbef" opacity=".42" d="M1160 710h220l-81 5 35 5h-126l49-6ZM1190 731h158l-95 5ZM1233 750h137l-85 4ZM1174 774h173l-113 4ZM1244 806h110l-50 3ZM1150 844h155l-82 3Z"/>
+<path fill="#122c4b" d="M0 538L301 624 378 670 650 698 782 740 0 753ZM1920 545L1769 657 1549 706 1453 724 1920 748Z"/>
+<path fill="#081a31" d="M0 660L205 747 409 789 570 856 760 886 0 980ZM1920 678L1689 749 1583 803 1432 840 1012 991 655 1080H1920Z"/>
+</svg>

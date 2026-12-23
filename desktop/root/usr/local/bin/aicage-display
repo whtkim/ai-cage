@@ -1,0 +1,43 @@
+#!/bin/bash
+scale=${GDK_SCALE:-2}
+setprop() {
+    xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null ||
+        xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4"
+}
+setprop xsettings /Xft/DPI int 96
+setprop xsettings /Gdk/WindowScalingFactor int "$scale"
+setprop xsettings /Gtk/CursorThemeSize int "$((24 * scale))"
+theme=Default
+[[ $scale == 2 ]] && theme=Default-xhdpi
+setprop xfwm4 /general/theme string "$theme"
+# Center unpositioned windows of any size, without moving existing windows.
+setprop xfwm4 /general/placement_mode string center
+setprop xfwm4 /general/placement_ratio int 100
+if [[ ${INPUT_MODE:-host} == fcitx5 ]]; then
+    pgrep -x fcitx5 >/dev/null || fcitx5 -d
+fi
+if [[ ! -f "$HOME/.config/aicage/dusk-v2" ]]; then
+    for attempt in {1..10}; do
+        /usr/local/bin/aicage-appearance && break
+        sleep 1
+    done
+fi
+if [[ ! -f "$HOME/.config/aicage/menu-v3" ]]; then
+    for attempt in {1..10}; do
+        /usr/local/bin/aicage-menu && break
+        sleep 1
+    done
+fi
+if [[ ! -f "$HOME/.config/aicage/launchers-v1" ]]; then
+    /usr/local/bin/aicage-launchers
+fi
+# Reload only after two consecutive, equal geometry measurements.
+last= prev=
+while sleep 2; do
+    size=$(xwininfo -root 2>/dev/null | awk '/Width:/{w=$2}/Height:/{print w "x" $2}')
+    [[ -n $size ]] || exit
+    if [[ $size == "$prev" && $last != "$size" ]]; then
+        xfdesktop --reload && last=$size
+    fi
+    prev=$size
+done

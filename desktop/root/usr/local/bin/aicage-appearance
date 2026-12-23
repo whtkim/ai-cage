@@ -1,0 +1,44 @@
+#!/bin/bash
+set -eu
+export LC_ALL=C
+wall=/usr/share/backgrounds/aicage-dusk.png
+test -r "$wall"
+panel() { xfconf-query -c xfce4-panel "$@"; }
+put() { xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null || xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4"; }
+path=/panels/panel-1/plugin-ids
+args=()
+removed=0
+clock=
+for id in $(panel -p "$path" | grep -E '^[0-9]+$'); do
+    case "$(panel -p /plugins/plugin-$id)" in
+        actions)
+            put xfce4-panel "/plugins/plugin-$id/custom-title" string nuoyu-ai
+            css="$HOME/.config/gtk-3.0/gtk.css"
+            mkdir -p "$(dirname "$css")"
+            rule="#actions-$id button label { padding-left: 10px; padding-right: 10px; }"
+            if ! grep -Fqx "$rule" "$css" 2>/dev/null; then
+                printf '\n%s\n' "$rule" >> "$css"
+            fi
+            put xfce4-panel "/plugins/plugin-$id/button-title" uint 3
+            ;;
+        pager) removed=1; continue ;;
+        clock) clock=/plugins/plugin-$id ;;
+    esac
+    args+=(-t int -s "$id")
+done
+test -n "$clock"
+if ((removed)); then panel -p "$path" -a "${args[@]}"; fi
+put xfce4-panel "$clock/digital-time-format" string '%Y-%m-%d  %H:%M'
+put xfce4-panel "$clock/digital-time-font" string 'Sans 10'
+put xfce4-panel "$clock/digital-layout" uint 3
+monitor=$(xrandr --listmonitors | awk 'NR==2 {print $NF}')
+test -n "$monitor"
+for ws in 0 1 2 3; do
+    key="/backdrop/screen0/monitor$monitor/workspace$ws"
+    put xfce4-desktop "$key/image-style" int 5
+    put xfce4-desktop "$key/last-image" string "$wall"
+done
+xfdesktop --reload
+if ((removed)); then xfce4-panel -r; fi
+mkdir -p "$HOME/.config/aicage"
+touch "$HOME/.config/aicage/dusk-v2"

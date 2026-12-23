@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+dest="$HOME/Desktop"
+mkdir -p "$dest" "$HOME/.config/aicage"
+for icon in filesystem trash; do
+    xfconf-query -c xfce4-desktop -p "/desktop-icons/file-icons/show-$icon" -n -t bool -s false
+done
+for app in google-chrome xfce4-terminal; do
+    shortcut="$dest/$app.desktop"
+    if [[ ! -e $shortcut ]] || { [[ $app == google-chrome && ! -L $shortcut ]] && grep -q '^Name=Google Chrome$' "$shortcut"; }; then
+        install -m755 "/usr/local/share/aicage/$app.desktop" "$shortcut"
+        gio set "$shortcut" metadata::trusted true || true
+        gio set "$shortcut" metadata::xfce-exe-checksum "$(sha256sum "$shortcut" | cut -d' ' -f1)" || true
+    fi
+done
+xfdesktop --reload
+touch "$HOME/.config/aicage/launchers-v1"
