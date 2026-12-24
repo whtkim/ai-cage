@@ -3,6 +3,14 @@ from pathlib import Path
 root=Path('/usr/share/selkies/web')
 core=root/'selkies-core.js'
 s=core.read_text()
+# Keep stream geometry and input coordinates in the same XFCE scale.
+# Browser UI and resolution change listeners need the native pixel ratio.
+if 'window.devicePixelRatio' not in s:
+    raise SystemExit('Unsupported Selkies display density')
+s=s.replace('window.devicePixelRatio','aicageStreamScale')
+s=s.replace('resolution: ${aicageStreamScale','resolution: ${window.devicePixelRatio')
+s="""const aicageStreamScale = Number(document.querySelector('meta[name="aicage-scale"]')?.content) || window.devicePixelRatio || 1;
+""" + s
 start=s.index('function Kr({isChromium:e,clipboardSync:t,sendClipboardData:n')
 end=s.index('function qr()',start)
 part=s[start:end]

@@ -53,8 +53,8 @@ COPY root/ /
 RUN set -eu; rm -f /etc/xdg/autostart/org.fcitx.Fcitx5.desktop; fc-cache -f && chmod +x /defaults/startwm.sh /usr/local/bin/aicage-* && \
     for s in 1 2; do dir=/opt/aicage/web-$s; mkdir -p "$dir"; \
     cp -al /usr/share/selkies/web/. "$dir/"; unlink "$dir/index.html"; \
-    sed "s|<head>|<head><script>Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:$s})</script>|" /usr/share/selkies/web/index.html > "$dir/index.html"; \
-    grep -q devicePixelRatio "$dir/index.html" || exit 1; done
+    sed "s|<head>|<head><meta name='aicage-scale' content='$s'>|" /usr/share/selkies/web/index.html > "$dir/index.html"; \
+    grep -q aicage-scale "$dir/index.html" || exit 1; done
 
 COPY runtime/paste.js runtime/transfers.js runtime/patch-client.py /tmp/
 RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/patch-client.py
