@@ -1,6 +1,8 @@
-# AICage 本地桌面
+# AICage 本地桌面 · 0.5.0
 
-在 macOS 上启动 Docker Desktop，在项目根目录执行 `make up`，等待数秒，
+**从 V0.4 升级请先阅读 [迁移与恢复手册](docs/operations.md)，不要先运行 make up。** 新版采用不同项目名和外部卷，不会自动接管旧桌面。
+
+全新部署需要 Python 3.9+、Make 和 Docker Compose v2+。在 macOS 上启动 Docker Desktop，在项目根目录执行 `make up`，等待数秒，
 用 Chrome 访问 http://127.0.0.1:3000/ 或执行 `make open`。
 
 使用 LinuxServer Webtop（Debian XFCE + Selkies）。默认无登录密码，仅绑定本机回环地址。
@@ -13,7 +15,12 @@
 - `make build`：构建镜像
 
 重建前保存工作。用户目录 /config 和机器标识 /var/lib/aicage 分卷持久化，系统软件请写入 desktop/Dockerfile。
-不要使用 docker compose down -v，除非打算删除桌面数据。
+请通过 Makefile 管理；直接运行 Compose 会绕过恢复后的卷选择和镜像版本锁。
+
+- `make test`：在随机项目、临时目录和空卷中进行独立验收，不使用当前 .env。
+- `make version`：查看镜像 ID、软件版本和选中的卷。
+- `make down && make backup`：停机后备份两个卷；`make backup-list` 列出备份。
+- 恢复、重置、升级与回滚均需明确指定 CONFIRM，详见[操作手册](docs/operations.md)。
 
 ## V0.2 中文桌面
 
@@ -66,9 +73,9 @@ docker/chrome.json 以 https://github.com/moby/profiles/blob/main/seccomp/defaul
     同批文件名需唯一，不支持文件夹。粘贴后按需清理两端中转目录。
 
 .env 中 DESKTOP_LANG 支持 en_US.UTF-8、zh_CN.UTF-8；TZ 示例 Asia/Shanghai、Asia/Tokyo。
-DESKTOP_HOSTNAME 是容器主机名，不改变用户名和网址。每个 Compose 项目使用独立 desktop-identity 卷，
+DESKTOP_HOSTNAME 是容器主机名，不改变用户名和网址。每个 Compose 项目使用独立 identity 卷，
 第一次启动生成 machine-id；后续加载同一值，D-Bus 与系统一致。更改 hostname 不重置 machine-id。
-常规重建保留两个卷，down -v 会删除二者。不要把同一个标识卷挂给不同实例。
+常规重建保留两个外部卷，Compose down -v 不删除它们；Docker volume prune 等操作仍有风险。不要把同一个标识卷挂给不同实例。
 DNS_IPV4_ONLY=true 时，系统解析器使用回环 DNS 转发器过滤 AAAA，A 查询经 Docker DNS。
 应用自带的 DoH/自定义 DNS 不在系统解析器范围内。false 恢复 Docker DNS，不会开启 IPv6 接口。
 修改配置后 make up 并刷新网页。Selkies 客户端补丁依赖当前版本的代码结构，升级底座时需复测。

@@ -2,3 +2,6 @@
 .DS_Store
 /source/
 .backups/
+/.aicage/
+/backups/
+__pycache__/

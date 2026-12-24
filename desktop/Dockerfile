@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce
+ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce@sha256:d4b36ba29240d24191821d9a45adb44dbed7a6130df3c7a599b38c729adb07a5
 FROM ${BASE_IMAGE} AS builder
 RUN apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev pkg-config libgtk-3-dev libx11-dev
 COPY input-sync/ /src/
@@ -35,8 +35,7 @@ RUN mkdir -p /usr/local/share/applications /usr/local/share/aicage && \
 
 COPY install-vscode.sh /usr/local/sbin/aicage-install-vscode
 RUN bash /usr/local/sbin/aicage-install-vscode && rm -rf /var/lib/apt/lists/*
-COPY --chmod=755 aicage-code-launcher /usr/local/bin/
-COPY aicage-code.desktop /etc/xdg/autostart/
+
 
 # Locale data and a loopback-only DNS forwarder for the desktop.
 RUN set -e; for host in ftp.debian.org deb.debian.org mirrors.kernel.org; do \
@@ -60,3 +59,10 @@ RUN set -eu; rm -f /etc/xdg/autostart/org.fcitx.Fcitx5.desktop; fc-cache -f && c
 COPY runtime/paste.js runtime/patch-client.py /tmp/
 RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/patch-client.py
 COPY runtime/fileboard.py /usr/local/bin/aicage-fileboard
+
+ARG APP_VERSION=0.5.0
+LABEL org.opencontainers.image.version="${APP_VERSION}"
+RUN set -eu; src=/usr/share/applications/com.microsoft.VSCode.desktop; \
+    if [ ! -s "$src" ]; then src=/usr/share/applications/code.desktop; fi; \
+    sed 's/^Name=Visual Studio Code$/Name=VS Code/' "$src" > /usr/local/share/aicage/code.desktop; \
+    dpkg-query -W > /usr/local/share/aicage/packages.tsv
