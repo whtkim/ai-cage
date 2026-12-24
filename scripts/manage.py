@@ -96,6 +96,28 @@ def image_id(image):
     return output('docker','image','inspect','--format','{{.Id}}',image)
 
 
+def select_image():
+    registry=Path(os.environ['AC_REGISTRY'])
+    with (registry/'image.lock').open('a') as guard:
+        fcntl.flock(guard,fcntl.LOCK_EX)
+        expected=os.getenv('AC_SEED_IMAGE')
+        if expected:
+            require(re.fullmatch('sha256:[0-9a-f]{64}',expected) and image_id(expected)==expected,
+                    'Requested local image is missing')
+        else:
+            h=hashlib.sha256(VERSION.encode())
+            for path in sorted((ROOT/'desktop').rglob('*')):
+                if not path.is_file() or '__pycache__' in path.parts:
+                    continue
+                h.update(json.dumps([str(path.relative_to(ROOT)),path.stat().st_mode,digest(path)]).encode())
+            shared='aicage-desktop:'+VERSION+'-'+h.hexdigest()[:20]
+            if not output('docker','image','ls','-q',shared):
+                run('docker','compose','-f','compose.yaml','build','desktop',env=dict(os.environ,AC_IMAGE=shared))
+            expected=image_id(shared)
+        run('docker','tag',expected,state['image'])
+        save(dict(state,pinned=True,image_id=expected))
+
+
 def archive(volume, path, extract=False):
     # Only a named volume is mounted. No host directory, Docker socket or network.
     mount='type=volume,src='+volume+',dst=/data,volume-nocopy'
@@ -182,6 +204,10 @@ def mount_plan(env):
         path = Path(value)
         require(path.is_absolute() and path.is_dir() and not path.is_symlink(), 'Expected existing absolute directory: '+value)
         path = path.resolve(strict=True)
+        if os.getenv('AC_REGISTRY'):
+            registry=Path(os.environ['AC_REGISTRY']).resolve()
+            require(path!=registry and path not in registry.parents and registry not in path.parents,
+                    'Cannot share the instance registry')
         home = Path.home().resolve()
         require(path != home and path not in home.parents and path not in (ROOT,*ROOT.parents)
                 and '$' not in str(path), 'Unsafe shared root: '+value)
@@ -278,6 +304,10 @@ def main(action):
     env=dict(line.split('=',1) for line in output(*COMPOSE,'config','--environment').splitlines()
              if '=' in line)
     mode=env.get('NETWORK_MODE','direct')
+    if os.getenv('AC_PROXY_FILE') and mode=='gateway':
+        credentials=json.loads(Path(os.environ['AC_PROXY_FILE']).read_text())
+        env.update(PROXY_USERNAME=credentials.get('username',''),
+                   PROXY_PASSWORD=credentials.get('password',''))
     if profile:
         require('NETWORK_MODE' in env and 'DESKTOP_PORT' in env and project!='aicage-v07',
                 'Set a unique COMPOSE_PROJECT_NAME, NETWORK_MODE and DESKTOP_PORT')
@@ -327,8 +357,12 @@ def main(action):
         run(*COMPOSE,'build','desktop')
     elif action=='init':
         initialize()
+        if os.getenv('AC_SEED_IMAGE') and not state.get('pinned'):
+            select_image()
     elif action=='up':
         # Do not silently replace the installed image when only .env has changed.
+        if os.getenv('AC_REGISTRY') and not state.get('pinned') and not output('docker','image','ls','-q',state['image']):
+            select_image()
         if not output('docker','image','ls','-q',state['image']):
             require(not state.get('pinned'), 'Pinned image missing; restore the saved image before starting')
             run(*COMPOSE,'build','desktop')
@@ -356,13 +390,25 @@ def main(action):
             require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,50}',source) and source!=project,'Invalid source')
             require(not pointer.exists() and not set(names.values()) & volumes(),'Destination already initialized')
             legacy={'home':source+'_desktop-data','identity':source+'_desktop-identity'}
-            for name in legacy.values():
-                require(label(name,'com.docker.compose.project')==source,'Not a legacy Compose volume')
+            if os.getenv('AC_FROM_STATE'):
+                old=json.loads(Path(os.environ['AC_FROM_STATE']).read_text())
+                legacy={role:old[role] for role in ROLES}
+                for role,name in legacy.items():
+                    require(name.startswith(source+'-'+role) and label(name,'io.aicage.project')==source
+                            and label(name,'io.aicage.role')==role,'Unexpected managed source')
+            else:
+                for name in legacy.values():
+                    require(label(name,'com.docker.compose.project')==source,'Not a legacy Compose volume')
+            offline(legacy.values())
+            if os.getenv('AC_REGISTRY'):
+                select_image()
             replace(backup(legacy))
             return
         if action=='restore':
             which=os.getenv('BACKUP','')
             require(re.fullmatch('[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}',which),'Supply BACKUP=<backup-id>')
+            for role,name in names.items():
+                owned(name,role)
             offline(names.values())
             replace(backups/which)
             return

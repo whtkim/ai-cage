@@ -1,4 +1,70 @@
-# AICage 本地桌面 · 0.8.1
+# AICage 本地桌面 · 0.8.4
+
+## 备份、恢复与迁移
+
+先保存工作并停止目标。备份覆盖用户卷和身份卷，不含宿主机挂载、实例配置、代理和镜像。
+备份位于注册目录的 backups/项目ID 下，未加密。恢复校验通过后写入新卷，保留旧卷。
+
+```sh
+./aicage stop work
+./aicage backup work
+./aicage backup-list work
+./aicage restore work --backup BACKUP_ID --confirm work
+./aicage doctor work
+./aicage start work
+```
+
+reset work --confirm work 会先备份，再换空用户卷并沿用原身份。
+remove work 将已停止实例标为移除，保留端口和数据；recover work 撤销移除。
+purge work --confirm work 仅用于已移除实例，删除注册记录及归属该项目的全部用户卷和身份卷
+（含历史卷）。备份文件保留，但删除注册后不能直接用同名新项目恢复；请先核对项目 ID。
+
+旧版迁移前停止源实例，确认源项目名和网络策略。目标须是新名称；迁移不删除源卷。
+旧 Compose 卷示例：`./aicage migrate imported --from-project legacy --confirm legacy --network direct`。
+托管卷另加 `--from-state /absolute/path/to/state.json`。网关目标需指定自己的代理。
+迁移保留机器身份，不要让源和目标同时运行。检查目标配置后单独启动。
+迁移中断会阻止目标启动；核对源卷后使用新目标名重试。
+
+隔离验收：`make test` 和 `python3 scripts/test_lifecycle.py`。后者会创建并清理独立临时实例。
+
+## 本地镜像、模板与克隆
+
+```sh
+./aicage template create work dev-base
+./aicage template list
+./aicage template inspect dev-base
+./aicage create dev --template dev-base --cpu 4 --start
+./aicage clone work clean --start
+./aicage stop work
+./aicage clone work copy --mode full --include-private
+```
+
+源实例至少启动过一次。模板和默认环境克隆固定本地镜像 ID，只继承 CPU、内存、
+共享内存、时区、语言、缩放与网络模式。网关目标请另指定 --proxy 或 --proxy-port。
+不继承用户卷内的自定义布局、插件、凭据或共享挂载；不包含容器可写层临时安装的软件。
+完整克隆离线复制整个用户卷（包括登录状态、密钥），不复制身份卷，首次启动生成新身份。
+新构建按 desktop 内容和版本复用本机镜像；模板不是镜像备份，删除本机镜像后可能失效。
+
+## 命名代理、共享目录、资源监控
+
+```sh
+./aicage proxy add office --port 10808
+./aicage proxy list
+./aicage create studio --network gateway --proxy office
+./aicage mount add studio shared /Users/example/Shared --rw
+./aicage mount add studio reference /Users/example/Reference
+./aicage start studio
+./aicage mount check studio
+./aicage network-check studio
+./aicage stats studio --json
+```
+
+代理默认使用 host.docker.internal 的 SOCKS5 服务。加 --username 后交互输入密码。
+代理配置和运行时网关配置在注册目录下以受限权限明文保存，勿提交或共享该目录。
+停机后可用 `proxy use studio office` 更换命名代理；已引用的代理禁止删除。
+挂载到 /mnt/别名，默认只读，reference 固定只读。读写挂载会直接修改宿主机文件。
+停机后 `mount remove studio shared` 只移除映射。用 `mount list studio` 查配置。
+stats 显示运行容器的资源快照，网关实例的网络流量只在 net 行显示，Block I/O 不是磁盘占用。
 
 ## 实例 CLI
 
