@@ -281,6 +281,55 @@ function diagnostics(r){
   box.showModal()
   update()
 }
+async function openStore(r){
+  const box=$('store'), status=$('storeStatus'), list=$('packages'), close=$('storeClose')
+  const names={install:'安装',upgrade:'升级',remove:'卸载'}
+  const icons={install:'download',upgrade:'arrow-up-circle',remove:'trash-2'}
+  const symbols={geany:'file-code',gimp:'paintbrush',inkscape:'pen-tool',htop:'activity',ripgrep:'search'}
+  const call=payload=>postAction({name:r.name,project:r.project,...payload})
+  const locked=r.state!=='stopped'
+  $('storeTitle').textContent='软件中心 · '+r.name
+  close.onclick=()=>box.close()
+  list.replaceChildren()
+  status.className=''
+  status.textContent='读取镜像版本…'
+  box.showModal()
+  async function loadCatalog(message){
+    const {result}=await call({action:'catalog'})
+    status.textContent=message||(locked?'仅查看 · 变更前请先停止实例':'已停止 · 下次启动生效')
+    list.replaceChildren()
+    for(const item of result.items){
+      const row=el('div','archive'), title=el('div','name'), controls=el('div','actions')
+      title.append(icon(symbols[item.id]),pair(item.name,item.version||'未安装'))
+      for(const op of item.version?['upgrade','remove']:['install']){
+        const button=el('button',op==='remove'?'danger':'')
+        button.disabled=locked
+        button.append(icon(icons[op]),names[op])
+        button.onclick=async()=>{
+          const label=names[op]+' '+item.name
+          if(!confirm('确认'+label+'？构建使用 Docker 网络，不经过桌面网关。'))return
+          close.disabled=true
+          box.oncancel=e=>e.preventDefault()
+          for(const b of list.querySelectorAll('button'))b.disabled=true
+          status.className=''
+          status.textContent=label+' · 正在构建并校验镜像…'
+          try{
+            const {result:out}=await call({action:'software',confirm:r.name,image:result.image,package:item.id,operation:op})
+            await loadCatalog(out.changed?label+'成功 · 下次启动生效':'软件版本未变化')
+          }catch(e){
+            status.className='danger'
+            status.textContent=e.message
+            for(const b of list.querySelectorAll('button'))b.disabled=locked
+          }finally{close.disabled=false;box.oncancel=null}
+        }
+        controls.append(button)
+      }
+      row.append(title,controls)
+      list.append(row)
+    }
+  }
+  try{await loadCatalog()}catch(e){status.textContent=e.message;status.className='danger'}
+}
 function showDetails(){
   const r=rows.find(item=>item.project===details.dataset.project)
   const fields=$('fields')
@@ -310,6 +359,10 @@ function showDetails(){
   section('桌面设置',[['时区',r.config.timezone],['语言',r.config.language],['缩放',r.config.scale+'×']])
   const icons={edit:'pencil',clone:'copy',remove:'trash-2',recover:'undo-2',purge:'trash-2'}
   if(state!=='removed'){
+    const apps=el('button')
+    apps.append(icon('package'),'软件中心')
+    apps.onclick=()=>openStore(r)
+    $('manage').append(apps)
     const logs=el('button')
     logs.append(icon('scroll-text'),'日志与诊断')
     logs.onclick=()=>diagnostics(r)

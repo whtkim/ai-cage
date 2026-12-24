@@ -13,6 +13,7 @@ from http.client import HTTPConnection, HTTPException
 from scripts import instances as core
 from scripts import console_network as net
 from scripts import console_diagnostics as diag
+from scripts import software
 
 STATIC=core.ROOT/'console'
 MUTEX=threading.Lock()
@@ -45,7 +46,7 @@ def cli(*args):
 
 
 BACKUP_OPS=('backup','restore','deleteBackup')
-MANAGEMENT=('edit','clone','remove','recover','purge','network','probe',*BACKUP_OPS)
+MANAGEMENT=('edit','clone','remove','recover','purge','network','probe','software',*BACKUP_OPS)
 PARTS=('manifest.json','home.tar.gz','identity.tar.gz','checksums.txt')
 BACKUP_ID=r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}'
 
@@ -156,6 +157,8 @@ def manage(data):
         else:
             if core.services().get(c['project']):
                 raise ValueError('请先停止实例')
+            if action=='software':
+                return software.apply(c,data)
             if action=='network':
                 with core.lock(core.HOME/'registry.lock'):
                     return net.configure(c,data)
@@ -308,10 +311,12 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(size))
             if not isinstance(data,dict) or not isinstance(data.get('name'),str):
                 return self.reply(400,{})
-            if data.get('action') in ('logs','health'):
+            if data.get('action') in ('logs','health','catalog'):
                 c=core.records().get(data['name'])
                 if not c or c.get('removed') or c.get('copy_pending') or c['project']!=data.get('project'):
                     raise ValueError('实例已更改，请刷新')
+                if data['action']=='catalog':
+                    return self.reply(200,{'ok':True,'result':software.catalog(c)})
                 result=diag.logs(c,data.get('service')) if data['action']=='logs' else diag.health(c)
                 return self.reply(200,{'ok':True,'result':result})
             args=None if data.get('action') in MANAGEMENT else command(data)

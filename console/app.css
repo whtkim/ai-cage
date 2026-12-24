@@ -50,6 +50,11 @@ small{margin-top:3px;font-weight:400}
 #fields dt{color:#627270}
 #fields dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #history{width:min(570px,94%)}
+#store{width:min(550px,95%);padding:20px}
+#storeStatus{font-size:13px;color:#596967}
+#storeStatus.danger{color:#ad3827}
+#packages .name{color:inherit;flex:1 1 135px}
+#packages .actions{margin-left:auto}
 #diagnostics{width:min(920px,96%);padding:20px}
 #logTools{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}
 #logTools select{width:auto}
