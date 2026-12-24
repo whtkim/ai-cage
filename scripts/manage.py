@@ -154,6 +154,8 @@ def backup(names):
                   volumes=names,archive_tool_image=image_id(state['image']))
     for role in ROLES:
         archive(names[role],path/(role+'.tar.gz'))
+    if os.getenv('AC_AUTO_DAY') and os.getenv('AC_REGISTRY'):
+        manifest['auto_day']=os.environ['AC_AUTO_DAY']
     (path/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     (path/'checksums.txt').write_text(''.join(digest(path/f)+'  '+f+'\n' for f in PARTS))
     verify(path)

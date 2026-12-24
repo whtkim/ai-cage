@@ -15,6 +15,33 @@ async function backups(r){
   const list=$('archives')
   historyModal.dataset.project=r.project
   $('historyTitle').textContent='备份 · '+r.name
+  const plan=r.schedule||{}
+  $('enabled').checked=!!plan.enabled
+  $('at').value=plan.at||'02:00'
+  $('keep').value=plan.keep||7
+  $('zone').textContent=r.config.timezone+' · 停机时执行'
+  $('planResult').textContent=''
+  $('events').replaceChildren()
+  $('runs').open=plan.events?.[0]?.state==='error'
+  for(const event of plan.events||[]){
+    $('events').append(el('small',event.state==='error'?'danger':'',
+      new Date(event.time).toLocaleString('zh-CN',{timeZone:r.config.timezone})+' · '+event.message))
+  }
+  if(!plan.events?.length)$('events').textContent='暂无记录'
+  $('schedule').onsubmit=async e=>{
+    e.preventDefault()
+    const btn=e.target.querySelector('button')
+    const enabled=$('enabled').checked,keep=Number($('keep').value)
+    if(enabled&&(!plan.enabled||keep<plan.keep)&&!confirm('新备份成功后仅保留最近 '+keep+' 份自动备份，手动备份不受影响。'))return
+    btn.disabled=true
+    try{
+      await postAction({action:'schedule',name:r.name,project:r.project,confirm:r.name,enabled,keep,at:$('at').value})
+      await refresh()
+      Object.assign(plan,{enabled,keep,at:$('at').value})
+      $('planResult').textContent=enabled?'计划已保存':'自动备份已关闭'
+    }catch(err){$('planResult').textContent=err.message}
+    finally{btn.disabled=false}
+  }
   $('snapshot').disabled=r.state!=='stopped'
   $('offline').textContent=r.state==='stopped'?'已停止':'创建或恢复前请先停止实例'
   $('snapshot').onclick=()=>configure(r,'backup')
@@ -44,7 +71,7 @@ async function backups(r){
         btn.onclick=()=>configure(r,action,item.id)
         actions.append(btn)
       }
-      row.append(pair(new Date(item.created).toLocaleString()+' · '+size,item.id),actions)
+      row.append(pair((item.auto_day?'自动':'手动')+' · '+new Date(item.created).toLocaleString('zh-CN',{timeZone:r.config.timezone})+' · '+size,item.id),actions)
       list.append(row)
     }
   }catch(err){list.textContent=err.message}
@@ -281,6 +308,195 @@ function diagnostics(r){
   box.showModal()
   update()
 }
+async function openFiles(r){
+  const box=$('files'),form=$('mountForm'),folder=$('hostFolder'),status=$('fileStatus')
+  const editable=r.state==='stopped'
+  let mounts={},alias='',parts=[],serial=0
+  const api=async(action,extra={})=>{
+    const headers={'Content-Type':'application/json','X-AICage':'1'}
+    if(action==='upload')headers['X-Upload']='1'
+    const body=JSON.stringify({name:r.name,project:r.project,action,alias,folder:mounts[alias]?.folder,parts,...extra})
+    return (await request('action',{method:'POST',headers,body})).result
+  }
+  function tool(title,symbol,handler){
+    const b=el('button')
+    b.append(icon(symbol))
+    b.title=title
+    b.setAttribute('aria-label',title)
+    b.onclick=handler
+    return b
+  }
+  function error(e){status.className='danger';status.textContent=e.message}
+  async function browse(){
+    const id=++serial
+    $('entries').replaceChildren()
+    $('fileBar').hidden=!alias
+    status.className=''
+    status.textContent=alias?'读取中…':'暂无共享目录'
+    if(!alias)return
+    $('filePath').textContent=['/mnt',alias,...parts].join('/')
+    $('parentDir').disabled=!parts.length
+    $('upload').disabled=mounts[alias].mode!=='rw'
+    try{
+      const rows=await api('browse')
+      if(id!==serial)return
+      status.textContent=rows.length+' 项'
+      for(const item of rows){
+        const row=el('div','fileRow')
+        if(item.folder){
+          const open=el('button')
+          open.append(icon('folder'),item.name)
+          open.onclick=()=>{parts.push(item.name);browse()}
+          row.append(open)
+        }else{
+          const download=tool('下载 '+item.name,'download',async()=>{
+            try{
+              const raw=atob(await api('download',{filename:item.name}))
+              const a=el('a')
+              a.href=URL.createObjectURL(new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))]))
+              a.download=item.name
+              a.click()
+              setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+            }catch(e){error(e)}
+          })
+          download.disabled=item.size>8388608
+          if(download.disabled)download.title='超过 8 MiB'
+          const size=item.size<1024?item.size+' B':(item.size/1024).toFixed(1)+' KiB'
+          row.append(el('span','',item.name),el('small','',size),download)
+        }
+        $('entries').append(row)
+      }
+    }catch(e){if(id===serial)error(e)}
+  }
+  async function change(operation,key,dir,mode){
+    if(operation==='remove'&&!confirm('解除挂载 /mnt/'+key+'？宿主目录将保留。'))return
+    if(mode==='rw'&&!confirm('允许桌面修改宿主目录 '+dir+' 中的文件？'))return
+    try{
+      await api('mount',{operation,alias:key,folder:dir,mode,before:mounts[key]?.mode,allowWrite:mode==='rw',confirm:r.name})
+      form.reset()
+      alias=operation==='remove'?'':key
+      parts=[]
+      await load()
+    }catch(e){error(e)}
+  }
+  async function load(){
+    const data=await api('shares')
+    mounts=data.mounts
+    $('shareRoot').textContent=data.root
+    folder.replaceChildren(new Option('选择共享目录',''))
+    for(const name of data.folders)if(!Object.values(mounts).some(m=>m.folder===name))folder.add(new Option(name,name))
+    form.hidden=!editable||folder.options.length===1
+    if(!mounts[alias])alias=Object.keys(mounts)[0]||''
+    $('mounts').replaceChildren()
+    for(const [key,m] of Object.entries(mounts)){
+      const row=el('div','fileRow'),open=el('button')
+      open.append(icon('folder'),m.folder+' → /mnt/'+key)
+      open.setAttribute('aria-current',String(alias===key))
+      open.onclick=()=>{
+        alias=key;parts=[]
+        for(const b of $('mounts').querySelectorAll('[aria-current]'))b.setAttribute('aria-current',String(b===open))
+        browse()
+      }
+      row.append(open,el('small','',m.mode==='rw'?'读写':'只读'))
+      if(editable){
+        const rw=m.mode==='rw'
+        if(key!=='reference')row.append(tool(rw?'设为只读':'设为读写',rw?'lock':'lock-open',()=>change('mode',key,m.folder,rw?'ro':'rw')))
+        row.append(tool('解除挂载','unlink',()=>change('remove',key,m.folder)))
+      }
+      $('mounts').append(row)
+    }
+    await browse()
+  }
+  $('filesTitle').textContent='文件管理 · '+r.name
+  $('filesClose').onclick=()=>box.close()
+  $('parentDir').onclick=()=>{parts.pop();browse()}
+  $('refreshFiles').onclick=()=>load().catch(error)
+  form.onsubmit=e=>{e.preventDefault();change('add',$('mountName').value,folder.value)}
+  $('upload').onclick=()=>$('pickFile').click()
+  $('pickFile').onchange=async e=>{
+    const file=e.target.files[0]
+    e.target.value=''
+    if(!file)return
+    const id=serial
+    try{
+      if(file.size>8388608)throw Error('文件超过 8 MiB')
+      const bytes=new Uint8Array(await file.arrayBuffer())
+      let raw=''
+      for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
+      if(id!==serial)return
+      await api('upload',{filename:file.name,content:btoa(raw)})
+      if(id===serial)await browse()
+    }catch(e){error(e)}
+  }
+  $('mounts').replaceChildren()
+  $('entries').replaceChildren()
+  $('shareRoot').textContent=''
+  form.hidden=$('fileBar').hidden=true
+  status.textContent='读取中…'
+  box.showModal()
+  await load().catch(error)
+}
+async function openImages(r){
+  const box=$('images'), list=$('imageList'), status=$('imageStatus'), build=$('buildImage')
+  const close=$('imagesClose'), locked=r.state!=='stopped'
+  const roles={current:'当前',previous:'可回滚',invalid:'校验异常',other:'历史'}
+  const verbs={build:'构建',switch:'切换',rollback:'回滚',delete:'删除标签'}
+  const call=payload=>postAction({name:r.name,project:r.project,...payload})
+  let current,active=true
+  box.onclose=()=>{active=false}
+  close.onclick=()=>box.close()
+  $('imageTitle').textContent='镜像管理 · '+r.name
+  status.textContent='读取镜像…'
+  status.className=''
+  list.replaceChildren()
+  build.disabled=true
+  box.showModal()
+  async function run(operation,row){
+    const check=operation==='delete'?prompt('删除闲置标签，输入完整标签确认：'+row.tag):null
+    if(operation==='delete'){
+      if(check===null)return
+      if(check!==row.tag){status.textContent='标签不匹配';return}
+    }else if(!confirm(operation==='build'?'按原模板构建并切换镜像，后装软件可能缺失。构建使用 Docker 网络。':'确认'+verbs[operation]+'到 '+row.tag+'？下次启动生效。'))return
+    const buttons=[...box.querySelectorAll('button')]
+    buttons.forEach(b=>b.disabled=true)
+    box.oncancel=e=>e.preventDefault()
+    status.textContent='正在'+verbs[operation]+'…'
+    try{
+      await call({action:'image',confirm:r.name,current,operation,tag:row?.tag,id:row?.id,check})
+      await load(verbs[operation]+'成功')
+    }catch(e){status.textContent=e.message;status.className='danger'}
+    finally{box.oncancel=null;close.disabled=false}
+  }
+  async function load(message){
+    const {result}=await call({action:'images'})
+    if(!active)return
+    current=result.find(i=>i.role==='current')?.id
+    status.textContent=message||(!current?'未找到有效的当前镜像':locked?'运行中 · 只读':result.length+' 个标签')
+    build.disabled=locked||!current
+    build.onclick=()=>run('build')
+    list.replaceChildren()
+    for(const row of result){
+      const line=el('div','archive'), tools=el('div','actions')
+      const text=pair(row.tag,[row.id.slice(7,19),(row.size/1073741824).toFixed(2)+' GiB',
+        new Date(row.created).toLocaleString()].join(' · '))
+      text.prepend(el('strong',row.role==='current'?'running':row.role==='invalid'?'danger':'',roles[row.role]))
+      const actions=row.role==='previous'?['rollback']:row.role==='other'?['switch','delete']:[]
+      for(const op of actions){
+        const btn=el('button',op==='delete'?'danger':'')
+        btn.disabled=locked||!current
+        btn.title=verbs[op]+' '+row.tag
+        btn.setAttribute('aria-label',btn.title)
+        btn.append(icon({rollback:'undo-2',switch:'arrow-right-left',delete:'trash-2'}[op]))
+        if(op!=='delete')btn.append(verbs[op])
+        btn.onclick=()=>run(op,row)
+        tools.append(btn)
+      }
+      line.append(text,tools)
+      list.append(line)
+    }
+  }
+  try{await load()}catch(e){if(active)status.textContent=e.message}
+}
 async function openStore(r){
   const box=$('store'), status=$('storeStatus'), list=$('packages'), close=$('storeClose')
   const names={install:'安装',upgrade:'升级',remove:'卸载'}
@@ -363,6 +579,14 @@ function showDetails(){
     apps.append(icon('package'),'软件中心')
     apps.onclick=()=>openStore(r)
     $('manage').append(apps)
+    const images=el('button')
+    images.append(icon('layers'),'镜像管理')
+    images.onclick=()=>openImages(r)
+    $('manage').append(images)
+    const files=el('button')
+    files.append(icon('folder-open'),'文件管理')
+    files.onclick=()=>openFiles(r)
+    $('manage').append(files)
     const logs=el('button')
     logs.append(icon('scroll-text'),'日志与诊断')
     logs.onclick=()=>diagnostics(r)
@@ -432,6 +656,7 @@ function renderRows(){
       details.showModal()
     }
     name.append(icon('monitor'),pair(r.name,labels[r.software]||r.software))
+    if(r.schedule?.events?.[0]?.state==='error')name.lastChild.append(el('small','danger','自动备份异常'))
     const usage=state==='running'?metrics.find(m=>m.name===r.name&&m.service==='desktop'):undefined
     const tools=el('div','actions')
     line.append(name,el('span','status '+state,r.stage||states[state]),
@@ -529,13 +754,58 @@ async function submit(data){
     sample()
   }
 }
-$('new').onclick=()=>{form.reset();$('error').textContent='';$('proxy').hidden=true;modal.showModal()}
+let preferences,settingsMode=false
+const fields=form.elements
+for(const zone of ['UTC',...(Intl.supportedValuesOf?.('timeZone')||[])])$('zones').append(new Option(zone,zone))
+function syncOptions(){
+  $('proxy').hidden=fields.network.value!=='gateway'
+  fields['proxy-port'].required=!$('proxy').hidden
+  $('scheduleFields').hidden=!fields.enabled.checked
+}
+function fillDefaults(values){
+  for(const [key,value] of Object.entries(values)){
+    if(key==='enabled')fields.enabled.checked=value
+    else fields.namedItem(key).value=value
+  }
+  syncOptions()
+}
+async function openPreferences(settings){
+  try{preferences=await request('defaults')}
+  catch(e){$('notice').textContent=e.message;return}
+  settingsMode=settings
+  form.reset()
+  $('error').textContent=''
+  form.querySelector('h2').textContent=settings?'全局设置 · 新实例默认值':'新建实例'
+  for(const key of ['name','port']){
+    const input=fields.namedItem(key)
+    input.disabled=input.parentElement.hidden=settings
+  }
+  $('resetDefaults').hidden=!settings
+  $('submit').replaceChildren(icon(settings?'save':'plus'),settings?'保存':'创建')
+  fillDefaults(preferences.values)
+  modal.showModal()
+}
+$('new').onclick=()=>openPreferences(false)
+$('settings').onclick=()=>openPreferences(true)
+$('resetDefaults').onclick=()=>fillDefaults(preferences.factory)
 $('cancel').onclick=()=>modal.close()
-form.elements.network.onchange=e=>$('proxy').hidden=e.target.value!=='gateway'
-form.onsubmit=e=>{
+fields.network.onchange=fields.enabled.onchange=syncOptions
+form.onsubmit=async e=>{
   e.preventDefault()
   const data=Object.fromEntries(new FormData(form))
-  for(const k of ['cpu','memory','port','proxy-port'])data[k]=Number(data[k])
+  for(const k of ['cpu','memory','port','proxy-port','shm','keep'])if(k in data)data[k]=Number(data[k])
+  data.enabled=fields.enabled.checked
+  if(!data['proxy-port'])data['proxy-port']=preferences.factory['proxy-port']
+  if(settingsMode){
+    $('submit').disabled=true
+    try{
+      await postAction({action:'defaults',values:data,before:preferences.values})
+      modal.close()
+      $('notice').textContent='新实例默认值已保存'
+    }catch(err){$('error').textContent=err.message}
+    finally{$('submit').disabled=false}
+    return
+  }
   submit({...data,action:'create'})
 }
 $('search').oninput=render

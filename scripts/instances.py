@@ -129,6 +129,12 @@ def create(a, seed=None):
             c['copy_pending']=True
         if a.proxy:
             attach(c,a.proxy)
+        if a.op=='create' and getattr(a,'initial_plan',None):
+            from scripts.defaults import validate as validate_defaults, FACTORY
+            plan=json.loads(a.initial_plan)
+            require(isinstance(plan,dict) and set(plan)=={'enabled','at','keep'},'Invalid initial plan')
+            validate_defaults(FACTORY | plan)
+            c['schedule']=plan
         save(c)
         return c
 
@@ -487,6 +493,7 @@ def parser():
     clone_parser.add_argument('--mode',choices=['environment','full'],default='environment')
     clone_parser.add_argument('--include-private',action='store_true')
     create_parser.add_argument('--template')
+    create_parser.add_argument('--initial-plan',help=argparse.SUPPRESS)
     tpl=sub.add_parser('template').add_subparsers(dest='operation',required=True)
     tpl.add_parser('list')
     tpl.add_parser('inspect').add_argument('template')

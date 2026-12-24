@@ -5,6 +5,8 @@ import re
 import subprocess as sp
 import sys
 import threading
+import logging
+from zoneinfo import ZoneInfo
 import tarfile
 import shutil
 from datetime import datetime, timezone
@@ -14,6 +16,9 @@ from scripts import instances as core
 from scripts import console_network as net
 from scripts import console_diagnostics as diag
 from scripts import software
+from scripts import images
+from scripts import defaults
+from scripts import console_files as files
 
 STATIC=core.ROOT/'console'
 MUTEX=threading.Lock()
@@ -46,7 +51,7 @@ def cli(*args):
 
 
 BACKUP_OPS=('backup','restore','deleteBackup')
-MANAGEMENT=('edit','clone','remove','recover','purge','network','probe','software',*BACKUP_OPS)
+MANAGEMENT=('edit','clone','remove','recover','purge','network','probe','software','image','mount','schedule',*BACKUP_OPS)
 PARTS=('manifest.json','home.tar.gz','identity.tar.gz','checksums.txt')
 BACKUP_ID=r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}'
 
@@ -80,12 +85,13 @@ def history(c):
             continue
         path=backup_path(c,folder.name)
         created=datetime.strptime(path.name[:16],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
-        result.append(dict(id=path.name,created=created.isoformat(),
+        auto_day=json.loads((path/'manifest.json').read_text()).get('auto_day')
+        result.append(dict(id=path.name,created=created.isoformat(),auto_day=auto_day,
                            size=sum((path/f).stat().st_size for f in PARTS)))
     return result
 
 
-def backup_action(c,data):
+def backup_action(c,data,auto_day=''):
     action=data['action']
     if action!='backup':
         path=backup_path(c,data.get('backup'))
@@ -105,7 +111,94 @@ def backup_action(c,data):
                    check=True,capture_output=True)
         except sp.CalledProcessError as exc:
             raise ValueError('身份卷未通过检查，请确认实例已首次启动并正常停止') from exc
-    core.task(c,action,CONFIRM=c['project'],BACKUP=data['backup'] if action=='restore' else '')
+    core.task(c,action,CONFIRM=c['project'],BACKUP=data['backup'] if action=='restore' else '',
+              AC_AUTO_DAY=auto_day)
+
+
+def set_schedule(c,data):
+    enabled,at,keep=data.get('enabled'),data.get('at'),data.get('keep')
+    if (type(enabled)!=bool or type(keep)!=int or not 1<=keep<=90 or
+            not isinstance(at,str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',at)):
+        raise ValueError('请检查每日时间和保留份数（1 至 90）')
+    plan=c.setdefault('schedule',{})
+    plan.update(enabled=enabled,at=at,keep=keep)
+    core.save(c)
+
+
+def due_day(c,now):
+    plan=c.get('schedule',{})
+    if not plan.get('enabled') or c.get('removed') or c.get('copy_pending'):
+        return
+    local=now.astimezone(ZoneInfo(c['desktop']['timezone']))
+    day=local.date().isoformat()
+    if local.strftime('%H:%M')>=plan['at'] and plan.get('done')!=day:
+        return day
+
+
+def run_due(c,now):
+    day=due_day(c,now)
+    if not day:
+        return
+    plan=c['schedule']
+    records=plan.setdefault('events',[])
+    def record(state,message):
+        event=dict(day=day,time=now.isoformat(),state=state,message=message)
+        if records and records[0]['day']==day and records[0]['state']==state:
+            return
+        records.insert(0,event)
+        del records[20:]
+        core.save(c)
+    try:
+        if core.status(c,core.services())!='stopped':
+            record('waiting','等待实例停止')
+            return
+        if not any(row['auto_day']==day for row in history(c)):
+            backup_action(c,{'action':'backup'},auto_day=day)
+        auto=[row for row in history(c) if row['auto_day']]
+        if not auto or auto[0]['auto_day']!=day:
+            raise ValueError('备份结果异常')
+    except (ValueError,KeyError,OSError,sp.SubprocessError,RuntimeError):
+        plan['done']=day
+        record('error','自动备份失败，请检查身份卷、磁盘和 Docker')
+        return
+    plan['done']=day
+    try:
+        for row in auto[plan['keep']:]:
+            shutil.rmtree(backup_path(c,row['id']))
+    except (OSError,ValueError):
+        record('error','备份成功，旧备份清理失败')
+        return
+    record('ok','备份成功 · '+auto[0]['id'])
+
+
+def tick(now):
+    for c in core.records().values():
+        if not due_day(c,now):
+            continue
+        name=c['name']
+        with MUTEX:
+            if name in BUSY:
+                continue
+            BUSY.add(name)
+        try:
+            with core.lock(core.STORE/name/'operation.lock'):
+                fresh=core.records().get(name)
+                if fresh and fresh['project']==c['project']:
+                    run_due(fresh,now)
+        except Exception:
+            logging.exception('Backup scheduler: %s',name)
+        finally:
+            with MUTEX:
+                BUSY.discard(name)
+
+
+def scheduler(stop):
+    while not stop.is_set():
+        try:
+            tick(datetime.now(timezone.utc))
+        except Exception:
+            logging.exception('Backup scheduler')
+        stop.wait(30)
 
 
 def manage(data):
@@ -144,6 +237,8 @@ def manage(data):
             raise ValueError('实例已更改，请刷新')
         if action in BACKUP_OPS:
             return backup_action(c,data)
+        if action=='schedule':
+            return set_schedule(c,data)
         if action=='probe':
             if core.status(c,core.services())!='running':
                 raise ValueError('请先启动实例')
@@ -159,6 +254,10 @@ def manage(data):
                 raise ValueError('请先停止实例')
             if action=='software':
                 return software.apply(c,data)
+            if action=='image':
+                return images.change(c,data)
+            if action=='mount':
+                return files.configure(c,data)
             if action=='network':
                 with core.lock(core.HOME/'registry.lock'):
                     return net.configure(c,data)
@@ -207,7 +306,7 @@ def command(data):
                 if key in ('cpu','memory') and value>64:
                     raise ValueError('资源限制过大')
                 args.extend(['--'+key,str(value)+('g' if key=='memory' else '')])
-        return args
+        return args+defaults.creation_args(data)
     if not c or c.get('removed') or c.get('copy_pending') or data.get('project')!=c['project']:
         raise ValueError('实例已更改，请刷新')
     if action not in ('start','stop','restart'):
@@ -270,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         self.close_connection=True
                     return
+            if self.path=='/api/defaults':
+                return self.reply(200,dict(values=defaults.read(),factory=defaults.FACTORY))
             if self.path=='/api/profiles':
                 return self.reply(200,sorted(p.stem for p in (core.HOME/'proxies').glob('*.json')
                                              if p.is_file() and not p.is_symlink()))
@@ -281,6 +382,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows=[dict(name=c['name'],project=c['project'],network=c['network'],
                            port=c['port'],software=c.get('software','base'),resources=c['resources'],
                            config=display_config(c),net=net.settings(c),stage=stages.get(c['project']),
+                           schedule=c.get('schedule',{}),
                            state='busy' if c['name'] in busy else core.status(c,live))
                       for c in core.records().values() if not c.get('copy_pending')]
                 return self.reply(200,rows)
@@ -306,17 +408,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403,{})
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=2048:
+            upload=self.headers.get('X-Upload')=='1'
+            if not 0<size<=(12*1024*1024 if upload else 16384):
                 return self.reply(400,{})
             data=json.loads(self.rfile.read(size))
+            if isinstance(data,dict) and data.get('action')=='defaults' and not upload:
+                defaults.save(data.get('values'),data.get('before'))
+                return self.reply(200,{'ok':True})
             if not isinstance(data,dict) or not isinstance(data.get('name'),str):
                 return self.reply(400,{})
-            if data.get('action') in ('logs','health','catalog'):
+            if upload and data.get('action')!='upload':
+                return self.reply(400,{})
+            if data.get('action') in ('shares','browse','upload','download'):
+                name=data['name']
+                if not re.fullmatch('[a-z][a-z0-9-]{0,29}',name) or name not in core.records():
+                    raise ValueError('实例无效')
+                with core.lock(core.STORE/name/'operation.lock'):
+                    c=core.records()[name]
+                    if c.get('removed') or c.get('copy_pending') or c['project']!=data.get('project'):
+                        raise ValueError('实例已更改')
+                    result=files.shares(c) if data['action']=='shares' else files.transfer(c,data)
+                return self.reply(200,{'ok':True,'result':result})
+            if data.get('action') in ('logs','health','catalog','images'):
                 c=core.records().get(data['name'])
                 if not c or c.get('removed') or c.get('copy_pending') or c['project']!=data.get('project'):
                     raise ValueError('实例已更改，请刷新')
                 if data['action']=='catalog':
                     return self.reply(200,{'ok':True,'result':software.catalog(c)})
+                if data['action']=='images':
+                    return self.reply(200,{'ok':True,'result':images.inventory(c)})
                 result=diag.logs(c,data.get('service')) if data['action']=='logs' else diag.health(c)
                 return self.reply(200,{'ok':True,'result':result})
             args=None if data.get('action') in MANAGEMENT else command(data)
@@ -358,4 +478,11 @@ def serve(port):
     with ThreadingHTTPServer(('127.0.0.1',port),Handler) as server:
         server.authority='127.0.0.1:'+str(server.server_port)
         print('http://'+server.authority,flush=True)
-        server.serve_forever()
+        stop=threading.Event()
+        worker=threading.Thread(target=scheduler,args=(stop,))
+        worker.start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+            worker.join()

@@ -50,9 +50,42 @@ small{margin-top:3px;font-weight:400}
 #fields dt{color:#627270}
 #fields dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #history{width:min(570px,94%)}
+#schedule{border-block:1px solid #dae1e0;padding:14px 0}
+#daily{display:flex;align-items:center;font-weight:600;margin:0}
+#enabled{width:16px;height:16px;accent-color:#10695e}
+#defaultBackup{display:flex;align-items:center;gap:8px}
+#defaultBackup input{width:16px;height:16px;margin:0;accent-color:#10695e}
+#resetDefaults{margin-right:auto}
+#create .pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#create label{min-width:0;margin-top:13px}
+@media(max-width:380px){.title{gap:5px}.title button{padding:0 7px}.title h1{font-size:18px}}
+.planControls{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.planControls label{flex:1 1 95px;min-width:0;margin-top:10px}
+.planControls button{padding:0 10px}
+#runs{padding:14px 0;overflow-wrap:anywhere}
+#runs summary{cursor:pointer}
+#events{max-height:160px;overflow:auto}
+#events small{margin-top:9px}
 #store{width:min(550px,95%);padding:20px}
 #storeStatus{font-size:13px;color:#596967}
 #storeStatus.danger{color:#ad3827}
+#images{width:min(650px,96%);padding:20px}
+#files{width:min(720px,96%);padding:20px;overflow-wrap:anywhere}
+#mountForm,#fileBar,.fileRow{display:flex;align-items:center;gap:8px;margin:12px 0}
+#mountForm{flex-wrap:wrap}
+#mountForm input,#mountForm select{flex:1 1 140px;min-width:0}
+.fileRow{flex-wrap:wrap;border-bottom:1px solid #e4eae8;margin:0;padding:8px 0}
+.fileRow> :first-child,#filePath{flex:1;min-width:0}
+.fileRow button:first-child{border:0;height:auto;padding:6px 0;white-space:normal;justify-content:flex-start;text-align:left;color:#10695e}
+.fileRow button[aria-current=true]{font-weight:650}
+.fileRow img{flex:none}
+#fileBar{padding:8px;background:#f5f8f7}
+#fileBar button,.fileRow button{padding:0 8px;height:32px}
+#entries{max-height:40vh;overflow:auto}
+.imageBar{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:18px 0;font-size:13px}
+#imageList .pairText{flex:1 1 245px}
+#imageList .actions{margin-left:auto}
+#imageList strong{font-size:12px;margin-right:10px}
 #packages .name{color:inherit;flex:1 1 135px}
 #packages .actions{margin-left:auto}
 #diagnostics{width:min(920px,96%);padding:20px}
