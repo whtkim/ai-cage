@@ -94,7 +94,11 @@ def create(a, seed=None):
                  network=a.network,proxy_host=a.proxy_host,proxy_port=a.proxy_port,
                  resources=dict(cpu=a.cpu or '2',memory=a.memory or '4g',shm_size=a.shm_size or '1g'),
                  desktop=dict(timezone=a.timezone or 'Asia/Shanghai',language=a.language or 'en_US.UTF-8',scale=a.scale or '2'))
+        if getattr(a,'software',None):
+            c['software']=a.software
         if seed:
+            if 'software' in seed:
+                c['software']=seed['software']
             c['seed_image']=seed['image']
             c['network']=a.network or seed['network']
             if c['network']=='gateway':
@@ -127,6 +131,7 @@ def environment(c):
     for field,key in FIELDS.items():
         section,sub = field.split('.')
         env[key] = c[section][sub]
+    env['AC_SOFTWARE']=c.get('software','base')
     if c.get('seed_image'):
         env['AC_SEED_IMAGE']=c['seed_image']
     if c.get('proxy'):
@@ -289,6 +294,8 @@ def snapshot(c):
     image=sp.check_output(['docker','image','inspect','--format','{{.Id}}',state['image']],text=True).strip()
     require(image==state.get('image_id',image),'Source image changed')
     data=dict(image=image,network=c['network'],resources={},desktop={})
+    if 'software' in c:
+        data['software']=c['software']
     for field in FIELDS:
         group,key=field.split('.')
         data[group][key]=c[group][key]
@@ -302,6 +309,7 @@ def template_path(name):
 
 def template(a):
     if a.operation=='list':
+        print('base\ndeveloper\nai\nfull')
         for path in sorted((HOME/'templates').glob('*.json')):
             print(path.stem)
         return
@@ -494,6 +502,8 @@ def execute(a):
             save(c)
         return
     if a.op=='create':
+        if a.template in ('base','developer','ai','full') and not template_path(a.template).exists():
+            a.software,a.template=a.template,None
         c = create(a,json.loads(template_path(a.template).read_text()) if a.template else None)
         print('Registered',a.name,c['network'],c['port'],flush=True)
     c = records().get(a.name)

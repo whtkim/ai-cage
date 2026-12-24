@@ -60,7 +60,12 @@ COPY runtime/paste.js runtime/transfers.js runtime/patch-client.py /tmp/
 RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/patch-client.py
 COPY runtime/fileboard.py /usr/local/bin/aicage-fileboard
 
-ARG APP_VERSION=0.8.4
+ARG SOFTWARE=base
+COPY install-software.sh /usr/local/sbin/aicage-software
+RUN case "$SOFTWARE" in developer|full) bash /usr/local/sbin/aicage-software developer;; ai|base) :;; *) exit 2;; esac
+RUN case "$SOFTWARE" in ai|full) bash /usr/local/sbin/aicage-software ai;; esac
+LABEL io.aicage.software="$SOFTWARE"
+ARG APP_VERSION=0.9.2
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 RUN set -eu; src=/usr/share/applications/com.microsoft.VSCode.desktop; \
     if [ ! -s "$src" ]; then src=/usr/share/applications/code.desktop; fi; \

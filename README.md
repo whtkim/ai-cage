@@ -1,4 +1,11 @@
-# AICage 本地桌面 · 0.8.4
+# AICage 本地桌面 · 0.9.2
+
+## 软件组合
+
+`./aicage create studio --template full --start` 新建带开发工具及三个桌面应用的实例。
+base 为默认桌面；developer 增加 Git、SSH、Node.js、npm、pnpm、Python、pip、uv、Go 和 gopls；
+ai 增加 Claude Desktop、ChatGPT 和 Antigravity App；full 包含两组。已有同名自定义模板优先。
+首次构建需联网。未额外安装 Java 或 AI 命令行工具。登录由用户在各自桌面完成。
 
 ## 备份、恢复与迁移
 

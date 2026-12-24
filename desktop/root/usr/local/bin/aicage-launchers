@@ -15,6 +15,9 @@ fi
 layout="$HOME/.config/xfce4/desktop/icons.screen0.yaml"
 mkdir -p "$dest" "$state" "$(dirname "$layout")"
 apps=(google-chrome code xfce4-terminal)
+for app in claude chatgpt antigravity; do
+    if [[ -s /usr/local/share/aicage/$app.desktop ]]; then apps+=("$app"); fi
+done
 if [[ ${1:-} == prepare ]]; then
     # Seed the single Webtop X11 screen before xfdesktop reads its layout.
     if [[ ! -e $layout && ! -L $layout && -z $(find "$dest" -mindepth 1 ! -name Shared -print -quit) ]]; then
@@ -35,7 +38,7 @@ YAML
             row=$((row+1))
         done
         if [[ -L "$dest/Shared" ]]; then
-            printf '    "%s/Shared": {row: 4, col: 0}\n' "$dest" >> "$layout"
+            printf '    "%s/Shared": {row: %d, col: 0}\n' "$dest" "$row" >> "$layout"
         fi
     fi
     for app in "${apps[@]}"; do

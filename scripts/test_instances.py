@@ -38,6 +38,13 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.allocate(set(),sock.getsockname()[1])
 
+    def test_software_templates(self):
+        with patch.object(cli,'task'):
+            for name in ('base','developer','ai','full'):
+                cli.execute(cli.parser().parse_args(['create',name,'--template',name]))
+                c=cli.records()[name]
+                self.assertEqual(cli.environment(c)['AC_SOFTWARE'],name)
+
     def test_seed(self):
         src=self.register('seed','--cpu','3','--memory','1536m')
         src.update(mounts={'shared':{}},proxy='private')

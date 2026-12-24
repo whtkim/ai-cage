@@ -105,7 +105,7 @@ def select_image():
             require(re.fullmatch('sha256:[0-9a-f]{64}',expected) and image_id(expected)==expected,
                     'Requested local image is missing')
         else:
-            h=hashlib.sha256(VERSION.encode())
+            h=hashlib.sha256((VERSION+':'+os.getenv('AC_SOFTWARE','base')).encode())
             for path in sorted((ROOT/'desktop').rglob('*')):
                 if not path.is_file() or '__pycache__' in path.parts:
                     continue
