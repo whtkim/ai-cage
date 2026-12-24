@@ -8,7 +8,8 @@ class ScheduleTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 24, 18, tzinfo=timezone.utc)
         self.plan = dict(enabled=True, at='02:00', keep=1)
-        self.c = dict(project='lab', network='direct', desktop=dict(timezone='Asia/Shanghai'), schedule=self.plan)
+        self.c = dict(project='lab', network='direct', has_started=True,
+                      desktop=dict(timezone='Asia/Shanghai'), schedule=self.plan)
         self.enterContext(patch.object(console.core, 'save'))
         self.services = self.enterContext(patch.object(console.core, 'services', return_value={}))
         self.backup = self.enterContext(patch.object(console, 'backup_action'))
@@ -31,6 +32,20 @@ class ScheduleTests(unittest.TestCase):
         console.run_due(self.c,self.now)
         self.backup.assert_called_once()
         self.assertEqual(self.plan['events'][0]['state'],'ok')
+
+    def test_first_start_does_not_consume_daily_backup(self):
+        self.c['has_started']=False
+        console.run_due(self.c,self.now)
+        self.services.assert_not_called()
+        self.history.assert_not_called()
+        self.backup.assert_not_called()
+        self.assertNotIn('events',self.plan)
+        self.assertNotIn('done',self.plan)
+        self.c['has_started']=True
+        self.history.side_effect=[[],[dict(id='new',auto_day='2026-12-25')]]
+        console.run_due(self.c,self.now)
+        self.backup.assert_called_once()
+        self.assertEqual(self.plan['done'],'2026-12-25')
 
     def test_manual_retained(self):
         self.history.return_value=[dict(id='new',auto_day='2026-12-25'),

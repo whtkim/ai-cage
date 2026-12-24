@@ -7,6 +7,8 @@ from scripts import instances as core, software
 
 
 def inventory(c):
+    if not (core.HOME/'runtime'/c['project']/'state.json').is_file():
+        return []
     state = core.runtime(c)
     project = c['project']
     refs = sp.check_output(['docker','image','ls','--format','{{.Repository}}:{{.Tag}}',
@@ -33,15 +35,21 @@ def inventory(c):
 
 def change(c,data):
     op = data.get('operation')
-    if op not in ('build','switch','rollback','delete'):
+    sources={'pull':'ghcr','derive':'native','build':'local'}
+    if op in sources:
+        rows=inventory(c)
+        current=next((row['id'] for row in rows if row['role']=='current'),None)
+        if current!=data.get('current') or (rows and not current):
+            raise ValueError('当前镜像已变化，请刷新')
+        core.task(c,'prepare-image',CONFIRM=c['project'],AC_IMAGE_SOURCE=sources[op],
+                  AC_PREVIOUS_ID=current or '')
+        return
+    if op not in ('switch','rollback','delete'):
         raise ValueError('镜像操作无效')
     state = core.runtime(c)
     current = software.identify(state['image'])
     if current != data.get('current') or current != state.get('image_id',current):
         raise ValueError('当前镜像已变化，请刷新')
-    if op == 'build':
-        core.task(c,'update',CONFIRM=c['project'],UPDATE_MODE='cached')
-        return
     root = core.HOME/'runtime'/c['project']
     with core.lock(root/'lock'):
         if core.runtime(c) != state or core.services().get(c['project']):

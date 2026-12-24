@@ -46,8 +46,13 @@ printf 'DNS IPv4=%s clipboard=%s images=%s transfers=%s\n' "$DNS_IPV4_ONLY" "$SE
 CHECK
 docker compose exec -T -u abc desktop bash -se <<'CHECK'
 export HOME=/config
-google-chrome-stable --version
-code --version | head -1
+if command -v google-chrome-stable >/dev/null; then
+    google-chrome-stable --version
+    code --version | head -1
+else
+    chromium --version
+    test -s /usr/local/share/aicage/code.desktop
+fi
 test -x /usr/bin/xfce4-terminal
 test -s /usr/local/share/aicage/packages.tsv
 pgrep -x xfdesktop >/dev/null

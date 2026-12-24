@@ -11,7 +11,22 @@ if [[ ${1:-} == prepare ]]; then
         unlink "$link"
     fi
 fi
-[[ ! -e "$state/launchers-v1" ]] || exit 0
+if [[ -e "$state/launchers-v2" ]]; then
+    if [[ ${1:-} == prepare ]]; then
+        for source in /usr/local/share/aicage/*.desktop; do
+            app=${source##*/}
+            target="$dest/$app"
+            stamp="$state/$app.sha256"
+            if [[ -f $target && ! -L $target && -f $stamp ]] &&
+               [[ $(sha256sum "$target" | cut -d' ' -f1) == "$(cat "$stamp")" ]] &&
+               ! cmp -s "$target" "$source"; then
+                install -m755 "$source" "$target"
+                unlink "$state/launchers-v2" 2>/dev/null || true
+            fi
+        done
+    fi
+    exit 0
+fi
 layout="$HOME/.config/xfce4/desktop/icons.screen0.yaml"
 mkdir -p "$dest" "$state" "$(dirname "$layout")"
 apps=(google-chrome code xfce4-terminal)
@@ -32,30 +47,33 @@ configs:
   icons:
     "$HOME": {row: 0, col: 0}
 YAML
-        row=1
-        for app in "${apps[@]}"; do
-            printf '    "%s/%s.desktop": {row: %d, col: 0}\n' "$dest" "$app" "$row" >> "$layout"
-            row=$((row+1))
-        done
-        if [[ -L "$dest/Shared" ]]; then
-            printf '    "%s/Shared": {row: %d, col: 0}\n' "$dest" "$row" >> "$layout"
-        fi
     fi
     for app in "${apps[@]}"; do
         target="$dest/$app.desktop"
+        if [[ -e "$state/launchers-v1" ]]; then
+            if [[ $app == antigravity && -f $target && ! -L $target ]] && grep -qx 'Name=Antigravity App' "$target"; then
+                sed -i 's/^Name=Antigravity App$/Name=Antigravity/' "$target"
+            fi
+            continue
+        fi
         [[ -e $target || -L $target ]] || install -m755 "/usr/local/share/aicage/$app.desktop" "$target"
     done
+    if [[ -f $layout && ! -L $layout ]]; then
+        python3 /usr/local/share/aicage/layout.py "$layout" "$dest"
+    fi
     exit 0
 fi
+xfconf-query -c xfce4-desktop -p /desktop-icons/show-tooltips -n -t bool -s false
 for icon in filesystem trash; do
     xfconf-query -c xfce4-desktop -p "/desktop-icons/file-icons/show-$icon" -n -t bool -s false
 done
 for app in "${apps[@]}"; do
     file="$dest/$app.desktop"
     if [[ ! -L $file ]] && cmp -s "$file" "/usr/local/share/aicage/$app.desktop"; then
+        sha256sum "$file" | cut -d' ' -f1 > "$state/$app.desktop.sha256"
         gio set "$file" metadata::trusted true || true
         gio set "$file" metadata::xfce-exe-checksum "$(sha256sum "$file" | cut -d' ' -f1)" || true
     fi
 done
 xfdesktop --reload
-touch "$state/launchers-v1"
+touch "$state/launchers-v1" "$state/launchers-v2"

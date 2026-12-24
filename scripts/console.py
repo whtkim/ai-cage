@@ -1,6 +1,8 @@
 """Loopback-only AICage console. No generic CLI or shell endpoint."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import deque
 import json
+import os
 import re
 import subprocess as sp
 import sys
@@ -14,6 +16,7 @@ import time
 from http.client import HTTPConnection, HTTPException
 from scripts import instances as core
 from scripts import console_network as net
+from scripts import ts_gateway as ts
 from scripts import console_diagnostics as diag
 from scripts import software
 from scripts import images
@@ -24,6 +27,85 @@ STATIC=core.ROOT/'console'
 MUTEX=threading.Lock()
 BUSY=set()
 STAGES={}
+STEPS={
+    'network':'配置网络', 'image':'检查桌面镜像', 'image-lock':'等待镜像锁',
+    'build':'构建桌面镜像', 'volumes':'准备数据卷', 'compose':'准备容器',
+    'tailscale':'连接 Tailscale 出口节点',
+    'pull':'拉取桌面镜像', 'verify':'验证桌面镜像',
+}
+
+
+def compose_step(project,line):
+    if line.startswith('{'):
+        try:
+            event=json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(event,dict):
+            return
+        line=f"{event.get('id')} {event.get('text')}"
+    # Older Compose releases emit plain progress on a non-interactive pipe.
+    if re.fullmatch(r'(?:Image \S+|net)\s+Pulling',line):
+        return '拉取网关镜像'
+    if re.fullmatch(r'Network \S+\s+Creating',line):
+        return '创建容器网络'
+    match=re.fullmatch(r'Container '+re.escape(project)+r'[-_](net|desktop)[-_]\d+\s+(Creating|Recreate|Starting|Waiting)',line)
+    if match:
+        service,action=match.groups()
+        if action=='Waiting':
+            return '等待网关就绪' if service=='net' else '等待桌面就绪'
+        verb={'Creating':'创建','Recreate':'重建','Starting':'启动'}[action]
+        return verb+('网关容器' if service=='net' else '桌面容器')
+
+
+class StartupProgress:
+    def __init__(self,project,first):
+        self.project=project
+        self.steps=[first]
+        self.since=time.monotonic()
+        self.phase=None
+        self.build_step=None
+
+    def record(self,label):
+        if label and label!=self.steps[-1]:
+            self.steps.append(label)
+            self.since=time.monotonic()
+            self.build_step=None
+
+    def consume(self,line):
+        key=line.removeprefix('aicage-stage:')
+        if line.startswith('aicage-stage:') and key in STEPS:
+            self.phase=key
+            self.record(STEPS[key])
+        elif self.phase=='compose':
+            self.record(compose_step(self.project,line))
+        elif self.phase=='build':
+            match=re.match(r'^#\d+ \[(?:(?:stage-1|public|native)\s+)?(\d+/\d+)\]',line)
+            if match:
+                self.build_step=match[1]
+            elif re.match(r'^#\d+ exporting to image',line):
+                self.record('导出桌面镜像')
+
+    def snapshot(self):
+        return dict(stage=self.steps[-1],stageSeconds=int(time.monotonic()-self.since),
+                    buildStep=self.build_step,steps=self.steps.copy())
+
+
+def start_instance(progress,*args):
+    tail=deque(maxlen=100)
+    with sp.Popen([sys.executable,str(core.ROOT/'aicage'),*args],cwd=core.ROOT,
+                  env=dict(os.environ,AC_CONSOLE_PROGRESS='1'),stdout=sp.PIPE,
+                  stderr=sp.STDOUT,text=True,errors='replace') as process:
+        for line in process.stdout:
+            line=line.strip()
+            tail.append(line[-2048:])
+            with MUTEX:
+                progress.consume(line)
+        if process.wait():
+            step=progress.steps[-1]
+            if progress.build_step:
+                step+=' '+progress.build_step+' '
+            raise RuntimeError(step+'失败，'+diag.failure('\n'.join(tail)))
 
 
 def wait_desktop(port):
@@ -51,7 +133,8 @@ def cli(*args):
 
 
 BACKUP_OPS=('backup','restore','deleteBackup')
-MANAGEMENT=('edit','clone','remove','recover','purge','network','probe','software','image','mount','schedule',*BACKUP_OPS)
+MANAGEMENT=('edit','clone','remove','recover','purge','network','probe','software','image','mount','schedule',
+            'tailscaleLogin','tailscaleCancel',*BACKUP_OPS)
 PARTS=('manifest.json','home.tar.gz','identity.tar.gz','checksums.txt')
 BACKUP_ID=r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}'
 
@@ -103,6 +186,8 @@ def backup_action(c,data,auto_day=''):
     if core.status(c,core.services())!='stopped':
         raise ValueError('请先停止实例')
     if action=='backup':
+        if not core.has_started(c):
+            raise ValueError('请先启动一次桌面并正常停止')
         state=core.runtime(c)
         try:
             sp.run(['docker','run','--rm','--network','none','--read-only',
@@ -131,7 +216,7 @@ def due_day(c,now):
         return
     local=now.astimezone(ZoneInfo(c['desktop']['timezone']))
     day=local.date().isoformat()
-    if local.strftime('%H:%M')>=plan['at'] and plan.get('done')!=day:
+    if local.strftime('%H:%M')>=plan['at'] and plan.get('done')!=day and core.has_started(c):
         return day
 
 
@@ -219,7 +304,12 @@ def manage(data):
             if data.get('confirm')!=name:
                 raise ValueError('请确认复制个人数据')
             args.append('--include-private')
-        if source['network']=='gateway':
+        upstream=ts.cli_args(data,source['network'])
+        if upstream:
+            args.extend(upstream)
+        elif source['network']=='gateway':
+            if ts.enabled(source) and data.get('upstream')!='socks5':
+                raise ValueError('请指定目标网关类型')
             port=data.get('proxyPort')
             if type(port)!=int or not 1<=port<=65535:
                 raise ValueError('目标代理端口无效')
@@ -252,6 +342,10 @@ def manage(data):
         else:
             if core.services().get(c['project']):
                 raise ValueError('请先停止实例')
+            if action in ('tailscaleLogin','tailscaleCancel'):
+                if not ts.enabled(c):
+                    raise ValueError('请先配置 Tailscale 上游')
+                return ts.login(c) if action=='tailscaleLogin' else ts.close_login(c['project'])
             if action=='software':
                 return software.apply(c,data)
             if action=='image':
@@ -262,6 +356,8 @@ def manage(data):
                 with core.lock(core.HOME/'registry.lock'):
                     return net.configure(c,data)
             if action=='remove':
+                if ts.enabled(c):
+                    ts.close_login(c['project'])
                 c['removed']=True
             else:
                 changes=data.get('changes')
@@ -294,11 +390,13 @@ def command(data):
         if core.template_path(template).exists():
             raise ValueError('同名自定义模板已存在，请通过 CLI 创建')
         args=['create',name,'--template',template,'--network',mode]
+        upstream=ts.cli_args(data,mode)
+        args.extend(upstream)
         for key in ('port','proxy-port','cpu','memory'):
             value=data.get(key)
             if key=='port' and type(value)==int and value==0:
                 continue
-            if key!='proxy-port' or mode=='gateway':
+            if key!='proxy-port' or (mode=='gateway' and not upstream):
                 if type(value)!=int or not 1<=value<=65535:
                     raise ValueError('参数超出范围')
                 if key=='port' and value<1024:
@@ -320,7 +418,19 @@ def display_config(c):
     desktop = c['desktop']
     return dict(timezone=desktop['timezone'], language=desktop['language'],
                 scale=desktop['scale'],
-                proxy_port=c['proxy_port'] if c['network']=='gateway' else None)
+                proxy_port=c['proxy_port'] if c['network']=='gateway' and not ts.enabled(c) else None)
+
+
+def overview(c):
+    path=core.HOME/'runtime'/c['project']/'state.json'
+    state=core.runtime(c) if path.is_file() else {}
+    try:
+        count=sum(1 for p in backup_root(c).glob('*') if re.fullmatch(BACKUP_ID,p.name)
+                  and p.is_dir() and not p.is_symlink())
+    except (ValueError,OSError):
+        count=None
+    return dict(image=state.get('image') if state.get('image_id') or core.has_started(c) else None,
+                imageSource=c.get('image_source','local'),backupCount=count)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -369,6 +479,9 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         self.close_connection=True
                     return
+            if self.path=='/api/host':
+                arch=sp.check_output(['docker','info','--format','{{.Architecture}}'],text=True,timeout=8).strip()
+                return self.reply(200,dict(arch=arch.upper()))
             if self.path=='/api/defaults':
                 return self.reply(200,dict(values=defaults.read(),factory=defaults.FACTORY))
             if self.path=='/api/profiles':
@@ -378,18 +491,23 @@ class Handler(BaseHTTPRequestHandler):
                 live=core.services()
                 with MUTEX:
                     busy=BUSY.copy()
-                    stages=STAGES.copy()
+                    stages={key:progress.snapshot() for key,progress in STAGES.items()}
                 rows=[dict(name=c['name'],project=c['project'],network=c['network'],
                            port=c['port'],software=c.get('software','base'),resources=c['resources'],
-                           config=display_config(c),net=net.settings(c),stage=stages.get(c['project']),
-                           schedule=c.get('schedule',{}),
+                           config=display_config(c),net=net.settings(c),**stages.get(c['project'],dict(stage=None)),
+                           schedule=c.get('schedule',{}),hasStarted=core.has_started(c),**overview(c),
                            state='busy' if c['name'] in busy else core.status(c,live))
                       for c in core.records().values() if not c.get('copy_pending')]
                 return self.reply(200,rows)
             if self.path=='/api/stats':
                 return self.reply(200,json.loads(cli('stats','--json')))
             files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),
-                   '/app.css':('app.css','text/css')}
+                   '/app.css':('app.css','text/css'),'/controls.css':('controls.css','text/css'),
+                   '/controls.js':('controls.js','text/javascript'),
+                   '/aicage.svg':('aicage.svg','image/svg+xml'),
+                   '/aicage-dusk.svg':(core.ROOT/'desktop/root/usr/share/backgrounds/aicage-dusk.svg','image/svg+xml')}
+            for script in ('configuration.js','management.js','storage.js'):
+                files['/'+script]=(script,'text/javascript')
             if self.path in files:
                 path,mime=files[self.path]
                 return self.reply(200,(STATIC/path).read_bytes(),mime)
@@ -429,10 +547,14 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('实例已更改')
                     result=files.shares(c) if data['action']=='shares' else files.transfer(c,data)
                 return self.reply(200,{'ok':True,'result':result})
-            if data.get('action') in ('logs','health','catalog','images'):
+            if data.get('action') in ('logs','health','catalog','images','tailscaleStatus'):
                 c=core.records().get(data['name'])
                 if not c or c.get('removed') or c.get('copy_pending') or c['project']!=data.get('project'):
                     raise ValueError('实例已更改，请刷新')
+                if data['action']=='tailscaleStatus':
+                    if not ts.enabled(c):
+                        raise ValueError('请先配置 Tailscale 上游')
+                    return self.reply(200,{'ok':True,'result':ts.status(c)})
                 if data['action']=='catalog':
                     return self.reply(200,{'ok':True,'result':software.catalog(c)})
                 if data['action']=='images':
@@ -447,17 +569,20 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('该实例正在处理其他请求')
                 BUSY.add(name)
                 if starting:
-                    STAGES[data['project']]='正在重建容器' if args[0]=='restart' else '正在启动容器'
+                    first='停止旧容器' if args[0]=='restart' else '检查启动配置'
+                    progress=StartupProgress(data['project'],first)
+                    STAGES[data['project']]=progress
             try:
                 result=None
                 if args is None:
                     result=manage(data)
+                elif starting:
+                    start_instance(progress,*args)
+                    with MUTEX:
+                        progress.record('等待桌面响应')
+                    wait_desktop(core.records()[name]['port'])
                 else:
                     cli(*args)
-                if starting:
-                    with MUTEX:
-                        STAGES[data['project']]='等待桌面响应'
-                    wait_desktop(core.records()[name]['port'])
             finally:
                 with MUTEX:
                     BUSY.discard(name)

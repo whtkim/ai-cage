@@ -11,6 +11,8 @@ import secrets
 import subprocess as sp
 import sys
 import network
+import ts_gateway as ts
+import registry as releases
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -32,6 +34,11 @@ def output(*args):
 
 def run(*args, **kwargs):
     sp.run(args, check=True, **kwargs)
+
+
+def progress(step):
+    if os.getenv('AC_CONSOLE_PROGRESS')=='1':
+        print('aicage-stage:'+step,file=sys.stderr,flush=True)
 
 
 def nonce():
@@ -96,26 +103,50 @@ def image_id(image):
     return output('docker','image','inspect','--format','{{.Id}}',image)
 
 
-def select_image():
+def select_image(replace_current=False):
     registry=Path(os.environ['AC_REGISTRY'])
     with (registry/'image.lock').open('a') as guard:
-        fcntl.flock(guard,fcntl.LOCK_EX)
-        expected=os.getenv('AC_SEED_IMAGE')
+        try:
+            fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            progress('image-lock')
+            fcntl.flock(guard,fcntl.LOCK_EX)
+        progress('image')
+        expected=None if replace_current else os.getenv('AC_SEED_IMAGE')
+        source=os.getenv('AC_IMAGE_SOURCE','local')
+        template=os.getenv('AC_SOFTWARE','base')
         if expected:
             require(re.fullmatch('sha256:[0-9a-f]{64}',expected) and image_id(expected)==expected,
                     'Requested local image is missing')
+        elif source in ('ghcr','native'):
+            expected=releases.prepare(VERSION,template,source,progress)
         else:
-            h=hashlib.sha256((VERSION+':'+os.getenv('AC_SOFTWARE','base')).encode())
+            h=hashlib.sha256((VERSION+':'+template).encode())
             for path in sorted((ROOT/'desktop').rglob('*')):
                 if not path.is_file() or '__pycache__' in path.parts:
                     continue
                 h.update(json.dumps([str(path.relative_to(ROOT)),path.stat().st_mode,digest(path)]).encode())
             shared='aicage-desktop:'+VERSION+'-'+h.hexdigest()[:20]
-            if not output('docker','image','ls','-q',shared):
+            if replace_current or not output('docker','image','ls','-q',shared):
+                progress('build')
                 run('docker','compose','-f','compose.yaml','build','desktop',env=dict(os.environ,AC_IMAGE=shared))
             expected=image_id(shared)
-        run('docker','tag',expected,state['image'])
-        save(dict(state,pinned=True,image_id=expected))
+        target=state['image']
+        changes={}
+        if replace_current:
+            previous=os.environ.get('AC_PREVIOUS_ID')
+            if previous:
+                require(image_id(target)==previous and state.get('image_id',previous)==previous,
+                        'Current image changed')
+                if previous==expected:
+                    return
+                changes.update(previous_image=target,previous_id=previous)
+            else:
+                require(not state.get('pinned') and not output('docker','image','ls','-q',target),
+                        'Current image changed')
+            target=project+':'+source+'-'+nonce().lower()
+        run('docker','tag',expected,target)
+        save(dict(state,pinned=True,image=target,image_id=expected,**changes))
 
 
 def archive(volume, path, extract=False):
@@ -306,6 +337,13 @@ def main(action):
     env=dict(line.split('=',1) for line in output(*COMPOSE,'config','--environment').splitlines()
              if '=' in line)
     mode=env.get('NETWORK_MODE','direct')
+    use_ts=os.getenv('AC_UPSTREAM')=='tailscale'
+    if use_ts:
+        require(mode=='gateway' and os.getenv('AC_REGISTRY'),'Tailscale requires a registered gateway')
+        env.update(AC_UPSTREAM='tailscale', AC_REGISTRY=os.environ['AC_REGISTRY'],
+                   AC_EXIT_NODE=os.environ.get('AC_EXIT_NODE',''))
+        if action=='up':
+            ts.address(env['AC_EXIT_NODE'])
     if os.getenv('AC_PROXY_FILE') and mode=='gateway':
         credentials=json.loads(Path(os.environ['AC_PROXY_FILE']).read_text())
         env.update(PROXY_USERNAME=credentials.get('username',''),
@@ -323,6 +361,7 @@ def main(action):
         require(not output('docker','ps','-aq','--filter','label=com.docker.compose.project='+project).strip(),
                 'Remove old containers before switching network mode')
     if action=='up':
+        progress('network')
         state['network_mode']=mode
     owner='desktop'
     if mode!='direct' or env.get('EXPOSE_PORTS'):
@@ -365,20 +404,46 @@ def main(action):
     elif action=='build':
         require(not state.get('pinned'),'Use make update instead of rebuilding a pinned rollback tag')
         run(*COMPOSE,'build','desktop')
+    elif action=='prepare-image':
+        require(os.getenv('AC_REGISTRY') and os.getenv('CONFIRM')==project,'Confirm registered project')
+        require(not output('docker','ps','-aq','--filter','label=com.docker.compose.project='+project),
+                'Stop before changing images')
+        initialize()
+        select_image(replace_current=True)
     elif action=='init':
         initialize()
         if os.getenv('AC_SEED_IMAGE') and not state.get('pinned'):
             select_image()
     elif action=='up':
+        if use_ts:
+            progress('tailscale')
+            ts.ensure_volume(project)
+            try:
+                run(*COMPOSE,'up','-d','--no-build','tailscale')
+                ts.wait_ready(project,env['AC_EXIT_NODE'])
+            except (ValueError, RuntimeError, sp.CalledProcessError):
+                run(*COMPOSE,'down')
+                raise
         # Do not silently replace the installed image when only .env has changed.
+        progress('image')
         if os.getenv('AC_REGISTRY') and not state.get('pinned') and not output('docker','image','ls','-q',state['image']):
             select_image()
         if not output('docker','image','ls','-q',state['image']):
             require(not state.get('pinned'), 'Pinned image missing; restore the saved image before starting')
+            progress('build')
             run(*COMPOSE,'build','desktop')
         if state.get('pinned'):
             require(image_id(state['image'])==state['image_id'],'Pinned image tag changed')
+        progress('volumes')
         initialize()
+        if use_ts:
+            progress('tailscale')
+            if not ts.read_status(ts.container(project),env['AC_EXIT_NODE'])['ready']:
+                run(*COMPOSE,'down')
+                raise ValueError('Tailscale exit node unavailable before desktop startup')
+        progress('compose')
+        if os.getenv('AC_CONSOLE_PROGRESS')=='1':
+            os.environ['COMPOSE_PROGRESS']='json'
         run(*COMPOSE,'up','-d','--no-build','desktop')
     elif action in ('down','restart','logs','status','shell'):
         args={'down':['down'],'restart':['restart','desktop'],'logs':['logs','-f','desktop'],
@@ -450,5 +515,5 @@ def main(action):
 if __name__=='__main__':
     try:
         main(sys.argv[1])
-    except (sp.CalledProcessError,OSError,ValueError,KeyError) as error:
+    except (sp.CalledProcessError,OSError,ValueError,KeyError,RuntimeError) as error:
         sys.exit(str(error))

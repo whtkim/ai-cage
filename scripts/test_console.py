@@ -3,6 +3,52 @@ from unittest.mock import Mock, patch
 from scripts import console
 
 
+class StartupTests(unittest.TestCase):
+    def test_build(self):
+        p=console.StartupProgress('lab','检查启动配置')
+        for line in ['aicage-stage:image','aicage-stage:image-lock','aicage-stage:image',
+                     'aicage-stage:build','#30 [stage-1 23/25] RUN private',
+                     '#8 [builder 3/4] COPY file','aicage-stage:unknown']:
+            p.consume(line)
+        snapshot=p.snapshot()
+        self.assertEqual(snapshot['buildStep'],'23/25')
+        self.assertEqual(snapshot['stage'],'构建桌面镜像')
+        self.assertNotIn('private',str(snapshot))
+        p.consume('#32 exporting to image')
+        self.assertIsNone(p.snapshot()['buildStep'])
+        self.assertEqual(p.snapshot()['stage'],'导出桌面镜像')
+        self.assertEqual(snapshot['steps'][-1],'构建桌面镜像')
+
+    def test_gateway(self):
+        p=console.StartupProgress('lab','停止旧容器')
+        for line in ['aicage-stage:image','aicage-stage:volumes','aicage-stage:compose',
+                     '{"id":"Image gateway","text":"Pulling"}',
+                     '{"id":"Container lab-net-1","text":"Creating"}',
+                     '{"id":"Container lab-net-1","text":"Creating"}',
+                     '{"id":"Container lab-desktop-1","text":"Creating"}',
+                     '{"id":"Container lab-net-1","text":"Starting"}',
+                     '{"id":"Container lab-net-1","text":"Waiting"}',
+                     '{"id":"Container lab-desktop-1","text":"Starting"}']:
+            p.consume(line)
+        self.assertEqual(p.snapshot()['steps'],['停止旧容器','检查桌面镜像','准备数据卷','准备容器',
+                         '拉取网关镜像','创建网关容器','创建桌面容器','启动网关容器','等待网关就绪','启动桌面容器'])
+
+    def test_direct(self):
+        p=console.StartupProgress('lab','检查启动配置')
+        for line in ['aicage-stage:compose','Container lab-desktop-1  Creating',
+                     'Container other-net-1 Starting','{bad json','Container lab-desktop-1  Starting']:
+            p.consume(line)
+        self.assertEqual(p.snapshot()['steps'],['检查启动配置','准备容器','创建桌面容器','启动桌面容器'])
+
+    @patch('scripts.console.sp.Popen')
+    def test_failure(self,popen):
+        proc=popen.return_value.__enter__.return_value
+        proc.stdout=['aicage-stage:build\n','#31 [stage-1 24/25] RUN private\n','curl: (92) private\n']
+        proc.wait.return_value=1
+        with self.assertRaisesRegex(RuntimeError,'^构建桌面镜像 24/25 失败，HTTP/2 下载中断，请检查网络后重试$'):
+            console.start_instance(console.StartupProgress('lab','检查启动配置'),'start','lab')
+
+
 class ConsoleTests(unittest.TestCase):
     @patch.object(console.diag, 'docker')
     def test_log_scope(self, docker):
@@ -73,8 +119,15 @@ class ConsoleTests(unittest.TestCase):
     @patch.object(console.core, 'task')
     def test_missing_identity_blocks_backup(self, task, run, runtime, services):
         with self.assertRaisesRegex(ValueError, '身份卷'):
-            console.backup_action(dict(project='test'), dict(action='backup'))
+            console.backup_action(dict(project='test',has_started=True), dict(action='backup'))
         task.assert_not_called()
+
+    @patch.object(console.core, 'services', return_value={})
+    @patch.object(console.sp, 'run')
+    def test_first_start_required(self, run, services):
+        with self.assertRaisesRegex(ValueError, '启动一次'):
+            console.backup_action(dict(project='test',has_started=False),dict(action='backup'))
+        run.assert_not_called()
 
     def test_management_guards(self):
         c = dict(project='p', network='direct', resources={'cpu': '2'})

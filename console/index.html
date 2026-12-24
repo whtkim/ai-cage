@@ -1,106 +1,27 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AICage · 实例管理</title><link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script>
-<header><nav><img class="logo" src="/icons/box.svg" alt=""><b>AICage</b><span class="divider"></span>控制台<span class="end" id="health">连接中</span></nav></header>
-<main>
-<section class="title"><h1>桌面实例</h1><button id="reload" title="刷新" aria-label="刷新"><img src="/icons/refresh-cw.svg" alt=""></button>
-<button id="settings" title="全局设置" aria-label="全局设置"><img src="/icons/settings.svg" alt=""></button>
-<button class="primary" id="new"><img src="/icons/plus.svg" alt="">新建实例</button></section>
-<div class="toolbar"><div id="tabs" role="group" aria-label="筛选实例"><button value="">全部</button><button value="running">运行中</button><button value="stopped">已停止</button><button value="partial">异常</button></div>
-<label class="search"><img src="/icons/search.svg" alt=""><input id="search" type="search" placeholder="搜索实例或端口" aria-label="搜索实例或端口"></label></div>
-<div id="notice" role="status"></div>
-<div class="row head"><span>实例 / 模板</span><span>状态</span><span>网络 / 端口</span><span>CPU</span><span>内存</span><span>操作</span></div>
-<div id="rows"></div>
-<footer><span id="summary"></span><span id="time"></span></footer>
-</main>
-<dialog><form id="create">
-<h2>新建实例</h2>
-<label>实例名称<input name="name" pattern="[a-z][a-z0-9\-]{0,29}" required placeholder="dev" maxlength="30"></label>
-<div class="pair"><label>软件模板<select name="template"><option value="base">基础桌面</option><option value="developer">开发环境</option><option value="ai">AI 桌面</option><option value="full">完整环境</option></select></label>
-<label>网络模式<select name="network"><option value="direct">直连</option><option value="gateway">独立网关</option></select></label></div>
-<div class="pair"><label>桌面端口<input name="port" type="number" min="1024" max="65535" placeholder="自动分配"></label>
-<label id="proxy" hidden>宿主机 SOCKS5 端口<input name="proxy-port" type="number" min="1" max="65535" value="10808"></label></div>
-<div class="pair"><label>CPU 核数<input type="number" min="1" max="64" name="cpu" value="2" required></label><label>内存 (GiB)<input name="memory" type="number" min="1" max="64" value="4" required></label></div>
-<div class="pair"><label>共享内存 (GiB)<input name="shm" type="number" min="1" max="64" required></label>
-<label>显示缩放<select name="scale"><option value="1">1×</option><option value="2">2× Retina</option></select></label></div>
-<div class="pair"><label>系统语言<select name="language"><option value="en_US.UTF-8">English</option><option value="zh_CN.UTF-8">简体中文</option></select></label>
-<label>时区<input name="timezone" list="zones" required maxlength="80"></label></div>
-<datalist id="zones"></datalist>
-<label id="defaultBackup"><input name="enabled" type="checkbox">每日自动备份</label>
-<div class="pair" id="scheduleFields"><label>执行时间<input name="at" type="time" required></label>
-<label>保留份数<input name="keep" type="number" min="1" max="90" required></label></div>
-<p id="error" role="alert"></p><div class="actions"><button type="button" id="resetDefaults" title="恢复出厂默认值" aria-label="恢复出厂默认值"><img src="/icons/rotate-ccw.svg" alt=""></button><button type="button" id="cancel">取消</button><button class="primary" id="submit">创建</button></div>
-</form></dialog>
-<dialog id="details" aria-labelledby="instanceName">
-  <div class="detailTitle"><h2 id="instanceName"></h2>
-    <button id="closeDetails" aria-label="关闭详情" title="关闭详情" autofocus><img src="/icons/x.svg" alt=""></button>
-  </div>
-  <div id="fields"></div>
-  <div id="manage"></div>
-</dialog>
-<dialog id="operation" aria-labelledby="opTitle">
-  <form id="opForm">
-    <h2 id="opTitle"></h2>
-    <div id="inputs"></div>
-    <p id="diff"></p>
-    <p id="opError" role="alert"></p>
-    <div class="actions"><button type="button" id="back">取消</button><button id="apply" class="primary">确认</button></div>
-  </form>
-</dialog>
-<dialog id="history" aria-labelledby="historyTitle">
-  <div class="detailTitle"><h2 id="historyTitle"></h2><button id="closeHistory" aria-label="关闭备份"><img src="/icons/x.svg" alt=""></button></div>
-  <div class="actions"><small id="offline"></small><button class="primary" id="snapshot"><img src="/icons/plus.svg" alt="">创建备份</button></div>
-  <form id="schedule">
-    <label id="daily"><input id="enabled" type="checkbox">每日自动备份</label>
-    <small id="zone"></small>
-    <div class="planControls">
-      <label>执行时间<input id="at" type="time" required></label>
-      <label>保留份数<input id="keep" type="number" min="1" max="90" required></label>
-      <button class="primary"><img src="/icons/save.svg" alt="">保存</button>
-    </div>
-    <small id="planResult" role="status"></small>
-  </form>
-  <details id="runs"><summary>执行记录</summary><div id="events"></div></details>
-  <div id="archives" aria-live="polite"></div>
-</dialog>
-<dialog id="diagnostics" aria-labelledby="diagTitle">
- <div class="detailTitle"><h2 id="diagTitle"></h2><button id="closeDiag" aria-label="关闭诊断"><img src="/icons/x.svg" alt=""></button></div>
- <div id="logTools">
-  <select id="logSource" aria-label="日志来源"></select>
-  <input id="logQuery" type="search" placeholder="搜索日志" aria-label="搜索日志">
-  <button id="pauseLog"></button>
-  <button id="exportLog" title="下载筛选结果" aria-label="下载筛选结果"><img src="/icons/download.svg" alt=""></button>
- </div>
- <pre id="logText" tabindex="0"></pre>
- <div class="toolbar"><small id="logTotal"></small><button id="checkHealth"><img src="/icons/activity.svg" alt="">健康检查</button></div>
- <div id="report" role="status"></div>
-</dialog>
-<dialog id="store" aria-labelledby="storeTitle">
- <div class="detailTitle"><h2 id="storeTitle"></h2><button id="storeClose" aria-label="关闭软件中心"><img src="/icons/x.svg" alt=""></button></div>
- <p id="storeStatus" role="status"></p>
- <div id="packages"></div>
-</dialog>
-<dialog id="images" aria-labelledby="imageTitle">
- <div class="detailTitle"><h2 id="imageTitle"></h2><button id="imagesClose" aria-label="关闭镜像管理"><img src="/icons/x.svg" alt=""></button></div>
- <div class="imageBar"><span id="imageStatus" role="status"></span><button class="primary" id="buildImage"><img src="/icons/hammer.svg" alt="">构建镜像</button></div>
- <div id="imageList"></div>
-</dialog>
-<dialog id="files" aria-labelledby="filesTitle">
- <div class="detailTitle"><h2 id="filesTitle"></h2><button id="filesClose" aria-label="关闭文件管理"><img src="/icons/x.svg" alt=""></button></div>
- <small id="shareRoot"></small>
- <form id="mountForm">
-  <select id="hostFolder" aria-label="宿主目录" required></select>
-  <input id="mountName" aria-label="挂载名称" placeholder="挂载名称" pattern="[a-z][a-z0-9_]{0,39}" required>
-  <button class="primary"><img src="/icons/plus.svg" alt="">挂载</button>
- </form>
- <div id="mounts"></div>
- <div id="fileBar" hidden>
-  <button id="parentDir" title="上级目录" aria-label="上级目录"><img src="/icons/arrow-up.svg" alt=""></button>
-  <span id="filePath"></span>
-  <button id="refreshFiles" title="刷新文件" aria-label="刷新文件"><img src="/icons/refresh-cw.svg" alt=""></button>
-  <button id="upload" title="上传文件" aria-label="上传文件"><img src="/icons/upload.svg" alt=""></button>
-  <input type="file" hidden id="pickFile">
- </div>
- <small id="fileStatus" role="status"></small>
- <div id="entries"></div>
-</dialog></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AICage</title>
+  <link rel="icon" href="aicage.svg">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="controls.css">
+</head>
+<body>
+  <aside></aside>
+  <div id="shade" hidden></div>
+  <header></header>
+  <div id="notice" role="status" hidden></div>
+  <main></main>
+  <dialog id="panel" aria-labelledby="panel-title"></dialog>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title"></dialog>
+  <script src="controls.js"></script>
+  <script src="app.js"></script>
+  <script src="configuration.js"></script>
+  <script src="management.js"></script>
+  <script src="storage.js"></script>
+
+</body>
+</html>

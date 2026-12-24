@@ -11,6 +11,7 @@ FACTORY = dict(template='base', network='direct', cpu=2, memory=4, shm=1,
                language='en_US.UTF-8', timezone='Asia/Shanghai', scale='2',
                enabled=False, at='02:00', keep=7)
 FACTORY['proxy-port'] = 10808
+FACTORY['imageSource'] = 'ghcr'
 
 
 def validate(values):
@@ -19,7 +20,8 @@ def validate(values):
     for key, maximum in [('cpu',64), ('memory',64), ('shm',64), ('proxy-port',65535), ('keep',90)]:
         if type(values[key]) is not int or not 1 <= values[key] <= maximum:
             raise ValueError('资源、代理端口或保留份数超出范围')
-    if (values['template'] not in ('base','developer','ai','full') or
+    if (values['imageSource'] not in ('local','native','ghcr') or
+            values['template'] not in ('base','developer','ai','full') or
             values['network'] not in ('direct','gateway') or
             values['language'] not in ('en_US.UTF-8','zh_CN.UTF-8') or
             values['scale'] not in ('1','2')):
@@ -41,7 +43,10 @@ def read():
     path = core.HOME/'console-defaults.json'
     if not path.exists():
         return FACTORY.copy()
-    return validate(json.loads(path.read_text()))
+    values = json.loads(path.read_text())
+    if isinstance(values, dict):
+        values.setdefault('imageSource', 'local')
+    return validate(values)
 
 
 def save(values, before):
@@ -56,6 +61,6 @@ def save(values, before):
 
 def creation_args(data):
     values = validate({k:data.get(k, v) for k,v in FACTORY.items()})
-    return ['--language',values['language'],'--timezone',values['timezone'],
+    return ['--image-source',values['imageSource'],'--language',values['language'],'--timezone',values['timezone'],
             '--scale',values['scale'],'--shm-size',str(values['shm'])+'g',
             '--initial-plan',json.dumps({k:values[k] for k in ('enabled','at','keep')})]

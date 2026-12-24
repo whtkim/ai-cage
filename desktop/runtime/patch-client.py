@@ -27,7 +27,7 @@ for fn,send in [('Vl','msg=>m.send(msg)'),('ui','msg=>k.sendDataChannelMessage(m
     anchor='sendClipboardData:(e,t)=>'+fn+'(e,t),canSync:'
     if s.count(anchor)!=1: raise SystemExit('Unsupported Selkies transport: '+fn)
     s=s.replace(anchor,'pasteSend:'+send+',sendClipboardData:(e,t,n)=>'+fn+'(e,t,n),canSync:')
-s=Path('/tmp/transfers.js').read_text()+'\n'+s
+s=Path('/tmp/fullscreen.js').read_text()+'\n'+Path('/tmp/transfers.js').read_text()+'\n'+s
 core.write_text(s)
 for scale in (1,2):
     dest=Path('/opt/aicage/web-'+str(scale))/core.name

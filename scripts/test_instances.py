@@ -21,6 +21,31 @@ class RegistryTests(unittest.TestCase):
     def register(self, name, *args):
         return cli.create(cli.parser().parse_args(['create',name,*args]))
 
+    @patch.object(cli.sp,'run')
+    def test_only_successful_up_enables_backups(self,run):
+        c=self.register('lab')
+        cli.task(c,'init')
+        self.assertFalse(cli.has_started(cli.records()['lab']))
+        run.side_effect=cli.sp.CalledProcessError(1,'up')
+        with self.assertRaises(cli.sp.CalledProcessError):
+            cli.task(c,'up')
+        self.assertFalse(cli.has_started(cli.records()['lab']))
+        run.side_effect=None
+        cli.task(c,'up')
+        cli.task(c,'down')
+        self.assertTrue(cli.has_started(cli.records()['lab']))
+
+    def test_legacy_start_state(self):
+        c=self.register('lab')
+        del c['has_started']
+        path=cli.HOME/'runtime'/c['project']/'state.json'
+        self.assertFalse(cli.has_started(c))
+        path.parent.mkdir(parents=True)
+        path.write_text('{"image":"seed","pinned":true}')
+        self.assertFalse(cli.has_started(c))
+        path.write_text('{"network_mode":"direct"}')
+        self.assertTrue(cli.has_started(c))
+
     def test_reservations(self):
         a = self.register('work')
         b = self.register('dev')

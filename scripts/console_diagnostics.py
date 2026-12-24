@@ -9,6 +9,11 @@ from scripts import instances as core
 def failure(stderr):
     text = stderr.lower()
     for matches, message in [
+        (('tailscale login required',), '请先完成 Tailscale 登录和设备授权'),
+        (('tailscale exit node required',), '请选择 Tailscale 出口节点'),
+        (('tailscale exit node unavailable',), 'Tailscale 出口节点离线或未生效'),
+        (('tailscale container unavailable',), 'Tailscale 容器不可用'),
+        (('curl: (92)',), 'HTTP/2 下载中断，请检查网络后重试'),
         (('port reserved', 'port is already allocated', 'address already in use'), '桌面端口被占用，请检查端口冲突'),
         (('cannot connect to the docker', 'docker daemon'), '请检查 Docker 是否已启动'),
         (('no space left',), 'Docker 存储空间不足'),
@@ -67,6 +72,8 @@ def health(c):
         finally:
             conn.close()
         if c['network']=='gateway':
+            if core.ts.enabled(c):
+                result['Tailscale 出口']='正常' if core.ts.status(c)['ready'] else '未就绪'
             status=docker('ps','--filter','label=com.docker.compose.project='+c['project'],
                           '--filter','label=com.docker.compose.service=net','--format','{{.Status}}')
             result['网关健康检查']='正常' if '(healthy)' in status else '未就绪'

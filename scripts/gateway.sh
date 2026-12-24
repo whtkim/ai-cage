@@ -3,6 +3,10 @@ set -eu
 ip4="$PROXY_HOST"
 if [ "$ip4" = host.docker.internal ]; then
     ip4=$(awk '$2=="host.docker.internal" && $1 !~ /:/ {print $1; exit}' /etc/hosts)
+elif [ "$ip4" = tailscale ]; then
+    # Resolve once on the project bridge before Docker DNS is locked down.
+    ip4=$(nslookup tailscale 127.0.0.11 | awk '/^Name:/{found=1} found && /^Address/{print $NF; exit}')
+    echo "$ip4" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 fi
 test -n "$ip4"
 # Scope every rule to this container network namespace. Only marked

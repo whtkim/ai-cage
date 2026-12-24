@@ -4,7 +4,7 @@ RUN apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-g
 COPY input-sync/ /src/
 RUN gcc -Wall -O2 -shared -fPIC /src/im-aicage.c -o /im-aicage.so $(pkg-config --libs --cflags gtk+-3.0 x11)
 
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS public
 LABEL org.opencontainers.image.title="AICage Desktop"
 RUN apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji fontconfig \
@@ -23,20 +23,7 @@ RUN set -eu; query=$(find /usr/lib -name gtk-query-immodules-3.0 -type f | head 
     rm /tmp/im-aicage.so; mv /defaults/startwm.sh /defaults/aicage-base.sh
 RUN sed -i 's|http://deb.debian.org/debian |https://ftp.debian.org/debian |g' /etc/apt/sources.list
 RUN printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "4";\n' > /etc/apt/apt.conf.d/90-aicage-ipv4
-COPY install-chrome.sh /usr/local/sbin/aicage-install-chrome
-RUN bash /usr/local/sbin/aicage-install-chrome && rm -rf /var/lib/apt/lists/*
-
-# Override only the launcher label; keep the vendor's executable and desktop actions.
-RUN mkdir -p /usr/local/share/applications /usr/local/share/aicage && \
-    sed -E '0,/^Name=Google Chrome$/s/^Name=Google Chrome$/Name=Chrome/; /^Name\[.*\]=Google Chrome$/d' \
-    /usr/share/applications/google-chrome.desktop > /usr/local/share/applications/google-chrome.desktop && \
-    sed 's|^Exec=/usr/bin/google-chrome-stable %U|Exec=/usr/bin/google-chrome-stable --no-first-run %U|' \
-    /usr/local/share/applications/google-chrome.desktop > /usr/local/share/aicage/google-chrome.desktop
-
-COPY install-vscode.sh /usr/local/sbin/aicage-install-vscode
-RUN bash /usr/local/sbin/aicage-install-vscode && rm -rf /var/lib/apt/lists/*
-
-
+RUN mkdir -p /usr/local/share/aicage /usr/local/share/applications
 # Locale data and a loopback-only DNS forwarder for the desktop.
 RUN set -e; for host in ftp.debian.org deb.debian.org mirrors.kernel.org; do \
     sed -i -E "s|https://[^/]+/debian |https://$host/debian |g" /etc/apt/sources.list; \
@@ -56,18 +43,23 @@ RUN set -eu; rm -f /etc/xdg/autostart/org.fcitx.Fcitx5.desktop; fc-cache -f && c
     sed "s|<head>|<head><meta name='aicage-scale' content='$s'>|" /usr/share/selkies/web/index.html > "$dir/index.html"; \
     grep -q aicage-scale "$dir/index.html" || exit 1; done
 
-COPY runtime/paste.js runtime/transfers.js runtime/patch-client.py /tmp/
-RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/patch-client.py
+COPY runtime/paste.js runtime/transfers.js runtime/fullscreen.js runtime/patch-client.py /tmp/
+RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/fullscreen.js /tmp/patch-client.py
 COPY runtime/fileboard.py /usr/local/bin/aicage-fileboard
 
 ARG SOFTWARE=base
 COPY install-software.sh /usr/local/sbin/aicage-software
 RUN case "$SOFTWARE" in developer|full) bash /usr/local/sbin/aicage-software developer;; ai|base) :;; *) exit 2;; esac
-RUN case "$SOFTWARE" in ai|full) bash /usr/local/sbin/aicage-software ai;; esac
-LABEL io.aicage.software="$SOFTWARE"
-ARG APP_VERSION=1.1.0
-LABEL org.opencontainers.image.version="${APP_VERSION}"
-RUN set -eu; src=/usr/share/applications/com.microsoft.VSCode.desktop; \
-    if [ ! -s "$src" ]; then src=/usr/share/applications/code.desktop; fi; \
-    sed 's/^Name=Visual Studio Code$/Name=VS Code/' "$src" > /usr/local/share/aicage/code.desktop; \
-    dpkg-query -W > /usr/local/share/aicage/packages.tsv
+COPY install-web.sh /usr/local/sbin/aicage-web
+RUN bash /usr/local/sbin/aicage-web "$SOFTWARE"
+ARG APP_VERSION=1.2.0
+LABEL io.aicage.software="$SOFTWARE" org.opencontainers.image.version="$APP_VERSION"
+RUN dpkg-query -W > /usr/local/share/aicage/packages.tsv
+
+LABEL io.aicage.distribution="public"
+FROM public AS native
+COPY install-chrome.sh /usr/local/sbin/aicage-install-chrome
+COPY install-vscode.sh /usr/local/sbin/aicage-install-vscode
+COPY install-native.sh /usr/local/sbin/aicage-install-native
+RUN bash /usr/local/sbin/aicage-install-native "$SOFTWARE"
+LABEL io.aicage.distribution="native"

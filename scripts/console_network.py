@@ -1,12 +1,18 @@
 """Instance-scoped network settings and fixed, opt-in connectivity probes."""
 import ipaddress
 import subprocess as sp
-from scripts import instances as core
+from scripts import instances as core, ts_gateway as ts
 
 
 def settings(c):
-    return dict(mode=c['network'], profile=c.get('proxy',''),
+    if ts.enabled(c):
+        return dict(mode='gateway', upstream='tailscale', exitNode=c.get('exit_node'),
+                    killSwitch=True, allowLAN=False)
+    fields=dict(mode=c['network'], profile=c.get('proxy',''),
                 host=c['proxy_host'], port=c['proxy_port'])
+    if c['network']=='gateway':
+        fields['upstream']='socks5'
+    return fields
 
 
 def configure(c, data):
@@ -19,7 +25,14 @@ def configure(c, data):
         raise ValueError('请确认停用网关保护')
     updated=dict(c,network=mode)
     updated.pop('proxy',None)
-    if mode=='gateway':
+    updated.pop('upstream',None)
+    updated.pop('exit_node',None)
+    selected=ts.options(data,mode)
+    if selected:
+        updated.update(selected)
+    elif mode=='gateway':
+        if ts.enabled(c) and data.get('upstream')!='socks5':
+            raise ValueError('请明确选择新的上游类型')
         profile=data.get('profile','')
         if not isinstance(profile,str):
             raise ValueError('代理配置无效')
@@ -32,6 +45,8 @@ def configure(c, data):
             if host!='host.docker.internal':
                 host=str(ipaddress.IPv4Address(host))
             updated.update(proxy_host=host,proxy_port=port)
+    if ts.enabled(c) and not selected:
+        ts.close_login(c['project'])
     core.save(updated)
 
 
@@ -49,6 +64,10 @@ def probe(c, public_ip=False):
             return ''
 
     result={}
+    if ts.enabled(c):
+        result['exitNode']=ts.status(c)['ready']
+        if not result['exitNode']:
+            return result
     if c['network']=='gateway':
         chain=run('net','nft','list','chain','inet','cage','lockdown')
         route=run('net','ip','route','show','table','107')

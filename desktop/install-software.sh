@@ -35,5 +35,6 @@ if [[ $1 != developer ]]; then
     launcher claude-desktop claude
     launcher "$chat" chatgpt
     launcher antigravity-app antigravity
+    sed -i '0,/^Name=/{s/^Name=.*/Name=Antigravity/;}' /usr/local/share/aicage/antigravity.desktop
 fi
 rm -rf /var/lib/apt/lists/*

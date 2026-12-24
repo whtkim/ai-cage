@@ -1,6 +1,6 @@
 """Local instance registry and CLI for AICage."""
 import argparse
-from scripts import credentials, projects
+from scripts import credentials, projects, ts_gateway as ts
 from contextlib import contextmanager
 import fcntl
 import getpass
@@ -42,6 +42,8 @@ def validate(c):
     require(re.fullmatch('[a-z][a-z0-9-]{0,29}', c['name']), 'Invalid name')
     require(re.fullmatch('ac8-'+c['name']+'-[0-9a-f]{12}',c['project']), 'Invalid project')
     require(c['network'] in ('direct','gateway'), 'Invalid mode')
+    ts.validate(c)
+    require(c.get('image_source','local') in ('local','native','ghcr'), 'Invalid image source')
     require(1024 <= c['port'] <= 65535 and 1 <= c['proxy_port'] <= 65535, 'Invalid port')
     if c['proxy_host'] != 'host.docker.internal':
         ipaddress.IPv4Address(c['proxy_host'])
@@ -110,12 +112,14 @@ def create(a, seed=None):
                  desktop=dict(timezone=a.timezone or 'Asia/Shanghai',language=a.language or 'en_US.UTF-8',scale=a.scale or '2'))
         if getattr(a,'software',None):
             c['software']=a.software
+        if getattr(a,'image_source',None):
+            c['image_source']=a.image_source
         if seed:
             if 'software' in seed:
                 c['software']=seed['software']
             c['seed_image']=seed['image']
             c['network']=a.network or seed['network']
-            if c['network']=='gateway':
+            if c['network']=='gateway' and a.upstream!='tailscale':
                 require(a.proxy or a.proxy_port is not None,'Specify a destination --proxy or --proxy-port')
             for field in FIELDS:
                 group,key=field.split('.')
@@ -124,9 +128,17 @@ def create(a, seed=None):
             if getattr(a,'mode',None)=='full':
                 c['copy_pending']=True
         c['network']=c['network'] or 'direct'
+        if a.upstream=='tailscale':
+            require(not a.proxy and a.proxy_port is None and a.proxy_host=='host.docker.internal',
+                    'Do not combine Tailscale with a SOCKS5 proxy')
+            c.update(upstream='tailscale',exit_node=a.exit_node)
+        else:
+            require(a.exit_node is None,'Specify --upstream tailscale')
         c['proxy_port']=10808 if c['proxy_port'] is None else c['proxy_port']
         if a.op=='migrate':
             c['copy_pending']=True
+        else:
+            c['has_started']=False
         if a.proxy:
             attach(c,a.proxy)
         if a.op=='create' and getattr(a,'initial_plan',None):
@@ -152,6 +164,10 @@ def environment(c):
         section,sub = field.split('.')
         env[key] = c[section][sub]
     env['AC_SOFTWARE']=c.get('software','base')
+    env['AC_IMAGE_SOURCE']=c.get('image_source','local')
+    if ts.enabled(c):
+        ts.validate(c)
+        env.update(AC_UPSTREAM='tailscale',AC_EXIT_NODE=c.get('exit_node') or '')
     if c.get('seed_image'):
         env['AC_SEED_IMAGE']=c['seed_image']
     if c.get('proxy'):
@@ -180,6 +196,8 @@ def read_proxy(name):
 def attach(c,name):
     require(c['network']=='gateway','Use --network gateway for a named proxy')
     profile=read_proxy(name)
+    c.pop('upstream',None)
+    c.pop('exit_node',None)
     c.update(proxy=name,proxy_host=profile['host'],proxy_port=profile['port'])
 
 
@@ -237,8 +255,20 @@ def edit_mount(c,a):
 
 
 def task(c, action, **options):
+    if ts.enabled(c) and action in ('up','down'):
+        if action=='up':
+            require(c.get('exit_node'),'Tailscale exit node required. Run aicage tailscale login and select.')
+        ts.close_login(c['project'])
+    if action=='up' and 'has_started' not in c:
+        c['has_started']=has_started(c)
+        save(c)
+    if action=='up' and os.getenv('AC_CONSOLE_PROGRESS')=='1':
+        options['AC_CONSOLE_PROGRESS']='1'
     sp.run([sys.executable,str(ROOT/'scripts/manage.py'),action],
            env=dict(environment(c),**options),cwd=ROOT,check=True)
+    if action=='up' and not c['has_started']:
+        c['has_started']=True
+        save(c)
 
 
 def services():
@@ -261,6 +291,8 @@ def status(c, live):
     if not states:
         return 'stopped'
     required = ['desktop','net'] if c['network']=='gateway' else ['desktop']
+    if ts.enabled(c):
+        required.append('tailscale')
     return 'running' if all(states.get(k)=='running' for k in required) else 'partial'
 
 
@@ -307,6 +339,17 @@ def runtime(c):
     path=HOME/'runtime'/c['project']/'state.json'
     require(path.is_file(),'No runtime state; start the source first')
     return json.loads(path.read_text())
+
+
+def has_started(c):
+    if 'has_started' in c:
+        return c['has_started']
+    # Older registrations only have runtime metadata. Init alone creates volumes.
+    path=HOME/'runtime'/c['project']/'state.json'
+    if not path.is_file():
+        return False
+    state=json.loads(path.read_text())
+    return 'network_mode' in state or 'previous_volumes' in state
 
 
 def snapshot(c):
@@ -394,8 +437,8 @@ def purge(c):
     for volume in volumes:
         role=sp.check_output(['docker','volume','inspect','--format',
                               '{{index .Labels "io.aicage.role"}}',volume],text=True).strip()
-        require(role in ('home','identity') and re.fullmatch(
-            re.escape(project+'-'+role)+r'(?:-\d{8}T\d{6}Z-[a-f0-9]{8})?',volume),'Unexpected volume')
+        require((role=='tailscale' and volume==ts.volume(project)) or (role in ('home','identity') and re.fullmatch(
+            re.escape(project+'-'+role)+r'(?:-\d{8}T\d{6}Z-[a-f0-9]{8})?',volume)),'Unexpected volume')
         require(not sp.check_output(['docker','ps','-aq','--filter','volume='+volume]).strip(),
                 'Volume still in use: '+volume)
     if volumes:
@@ -436,9 +479,20 @@ def parser():
     create_parser.add_argument('name')
     create_parser.add_argument('--network',choices=['direct','gateway'])
     create_parser.add_argument('--port',type=int)
+    create_parser.add_argument('--image-source',choices=['local','native','ghcr'])
     create_parser.add_argument('--proxy-host',default='host.docker.internal')
     create_parser.add_argument('--proxy-port',type=int)
     create_parser.add_argument('--proxy')
+    create_parser.add_argument('--upstream',choices=['socks5','tailscale'],default='socks5')
+    create_parser.add_argument('--exit-node',type=ts.address)
+    tail=sub.add_parser('tailscale').add_subparsers(dest='operation',required=True)
+    for op in ('login','status','select','cancel','probe'):
+        cmd=tail.add_parser(op)
+        cmd.add_argument('name')
+        if op=='select':
+            cmd.add_argument('address',type=ts.address)
+        if op=='probe':
+            cmd.add_argument('--public-ip',action='store_true')
     monitor=sub.add_parser('stats')
     monitor.add_argument('name',nargs='?')
     monitor.add_argument('--json',action='store_true')
@@ -560,6 +614,8 @@ def execute(a):
             return purge(c)
         if a.op=='remove':
             require(not services().get(c['project']),'Stop this instance first')
+            if ts.enabled(c):
+                ts.close_login(c['project'])
             c['removed']=True
             return save(c)
         if a.op=='recover':
@@ -568,6 +624,28 @@ def execute(a):
             return save(c)
         require(not c.get('removed'),'Run recover first')
         require(not c.get('copy_pending'),'Incomplete copy: startup blocked')
+        if a.op=='tailscale':
+            if a.operation=='select':
+                require(status(c,services())=='stopped','Stop this instance first')
+                with lock(HOME/'registry.lock'):
+                    c.pop('proxy',None)
+                    c.update(network='gateway',upstream='tailscale',exit_node=a.address)
+                    save(c)
+                return
+            require(ts.enabled(c),'Use --network gateway --upstream tailscale or tailscale select')
+            if a.operation=='cancel':
+                return ts.close_login(c['project'])
+            if a.operation=='probe':
+                from scripts.console_network import probe
+                require(status(c,services())=='running','Start the desktop before probing')
+                print(json.dumps(probe(c,a.public_ip),indent=2))
+                return
+            if a.operation=='login':
+                require(status(c,services())=='stopped','Stop this instance before login')
+                print(json.dumps(ts.login(c),indent=2))
+            else:
+                print(json.dumps(ts.status(c),indent=2))
+            return
         if a.op=='secret':
             return credentials.handle(c,a,save)
         if a.op=='project':
@@ -589,6 +667,8 @@ def execute(a):
             if a.op=='mount':
                 return edit_mount(c,a)
             with lock(HOME/'registry.lock'):
+                if ts.enabled(c):
+                    ts.close_login(c['project'])
                 attach(c,a.proxy)
                 return save(c)
         if a.op=='config':
@@ -606,6 +686,8 @@ def execute(a):
             task(c,'down')
         if a.op=='stop':
             return task(c,'down')
+        if ts.enabled(c):
+            require(status(c,services())=='stopped','Stop this Tailscale instance before starting again')
         if status(c,services())=='stopped':
             wait_port(c['port'])
         task(c,'up')
@@ -616,5 +698,5 @@ def main():
     os.umask(0o077)
     try:
         execute(parser().parse_args())
-    except (ValueError,OSError,KeyError,sp.CalledProcessError) as exc:
+    except (ValueError,OSError,KeyError,RuntimeError,sp.CalledProcessError) as exc:
         sys.exit(str(exc))

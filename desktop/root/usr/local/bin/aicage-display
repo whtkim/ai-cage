@@ -39,7 +39,7 @@ initialize() {
 }
 initialize dusk-v2 aicage-appearance
 initialize menu-v3 aicage-menu
-initialize launchers-v1 aicage-launchers
+initialize launchers-v2 aicage-launchers
 # Reload only after two consecutive, equal geometry measurements.
 last= prev=
 while sleep 2; do
