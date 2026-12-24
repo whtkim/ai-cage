@@ -13,13 +13,13 @@ import tarfile
 import time
 
 src=Path(__file__).resolve().parents[1]
-project='ac06test-'+secrets.token_hex(6)
+project='ac07test-'+secrets.token_hex(6)
 legacy=project+'-legacy'
 env={k:v for k,v in os.environ.items() if not k.startswith(('COMPOSE_', 'AC_', 'AICAGE_'))}
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0))
     port=sock.getsockname()[1]
-env.update(COMPOSE_PROJECT_NAME=project, DESKTOP_PORT=str(port), DESKTOP_HOSTNAME=project,
+env.update(COMPOSE_PROJECT_NAME=project, NETWORK_MODE='direct', EXPOSE_PORTS='', DESKTOP_PORT=str(port), DESKTOP_HOSTNAME=project,
            CPU_LIMIT='1.5', MEM_LIMIT='1536m',SHM_SIZE='512m',RESTART_POLICY='no',
            TZ='Asia/Shanghai',DESKTOP_LANG='en_US.UTF-8',INPUT_MODE='host',DESKTOP_SCALE='2',
            DNS_IPV4_ONLY='true',CLIPBOARD_ENABLED='true',CLIPBOARD_IMAGES='true',
@@ -164,9 +164,9 @@ echo '/* user preference */' >> /config/.config/gtk-3.0/gtk.css
     fixture()
     image=lambda:command('docker','image','inspect','--format','{{.Id}}',state()['image'])
     original=image()
-    check(command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']).find('0.6.0')>=0,'original version')
+    check(command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']).find('0.7.0')>=0,'original version')
     # Change the version label in the private copy, not the source checkout.
-    (root/'VERSION').write_text('0.6.0-test\n')
+    (root/'VERSION').write_text('0.7.0-test\n')
     task('update',UPDATE_MODE='cached')
     check(image()!=original,'independent update image')
     task('rollback')

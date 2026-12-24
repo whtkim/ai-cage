@@ -60,7 +60,7 @@ COPY runtime/paste.js runtime/transfers.js runtime/patch-client.py /tmp/
 RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/patch-client.py
 COPY runtime/fileboard.py /usr/local/bin/aicage-fileboard
 
-ARG APP_VERSION=0.6.0
+ARG APP_VERSION=0.7.0
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 RUN set -eu; src=/usr/share/applications/com.microsoft.VSCode.desktop; \
     if [ ! -s "$src" ]; then src=/usr/share/applications/code.desktop; fi; \

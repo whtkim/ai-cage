@@ -10,6 +10,7 @@ import re
 import secrets
 import subprocess as sp
 import sys
+import network
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -233,6 +234,13 @@ def configure_mounts(action):
 
 def main(action):
     global project, directory, pointer, backups, state
+    profile=os.getenv('PROFILE','')
+    if profile:
+        require(re.fullmatch('[a-z0-9_-]+',profile),'Invalid profile')
+        path=ROOT/('.env.'+profile)
+        require(path.is_file(),'Missing profile: '+str(path))
+        os.environ['COMPOSE_ENV_FILES']=str(path)
+        COMPOSE.extend(['--env-file',str(path)])
     project=config()['name']
     require(re.fullmatch('[a-z0-9][a-z0-9_-]{0,50}',project) and project!='aicage',
             'Reserved legacy or invalid project name. Use a distinct COMPOSE_PROJECT_NAME.')
@@ -261,6 +269,45 @@ def main(action):
         configure_mounts(action)
         if action!='up':
             return
+    env=dict(line.split('=',1) for line in output(*COMPOSE,'config','--environment').splitlines()
+             if '=' in line)
+    mode=env.get('NETWORK_MODE','direct')
+    if profile:
+        require('NETWORK_MODE' in env and 'DESKTOP_PORT' in env and project!='aicage-v07',
+                'Set a unique COMPOSE_PROJECT_NAME, NETWORK_MODE and DESKTOP_PORT')
+    require(state.get('network_mode',mode)==mode,'Use a separate project for each mode')
+    if action=='up':
+        state['network_mode']=mode
+    owner='desktop'
+    if mode!='direct' or env.get('EXPOSE_PORTS'):
+        plan=config()
+        owner=network.configure(plan,env,directory)
+        rendered=directory/'runtime.json'
+        tmp=directory/('runtime-'+nonce())
+        tmp.write_text(json.dumps(plan).replace('$','$$'))
+        tmp.replace(rendered)
+        COMPOSE[:]=['docker','compose','--project-directory',str(ROOT),'-f',str(rendered)]
+        os.environ['COMPOSE_FILE']=str(rendered)
+        os.environ['AC_PORT_SERVICE']=owner
+        require(config()['name']==project,'Invalid network plan')
+    if action in ('network','ports','network-check','dns-check','proxy-check'):
+        print(project,mode,owner,flush=True)
+        if action=='network':
+            for item in config()['services'][owner]['ports']:
+                print('127.0.0.1:'+item['published'],'->',item['target'])
+        elif action=='ports':
+            run(*COMPOSE,'ps',owner)
+        elif action=='dns-check':
+            run(*COMPOSE,'exec','-T','desktop','getent','ahostsv4','example.com')
+        else:
+            if action=='proxy-check':
+                require(owner=='net','No gateway in direct mode')
+            if owner=='net':
+                run(*COMPOSE,'exec','-T','net','nft','list','chain','inet','cage','lockdown')
+                run(*COMPOSE,'exec','-T','net','ip','route','show','table','107')
+            run(*COMPOSE,'exec','-T','-u','abc','desktop','curl','--noproxy','*','-fsS',
+                '--max-time','10','-o','/dev/null','-w','HTTPS %{http_code}\\n','https://example.com/')
+        return
     if action=='version':
         print('AICage',VERSION,project,state)
         print('Image:',image_id(state['image']))
@@ -286,7 +333,7 @@ def main(action):
               'status':['ps'],'shell':['exec','-u','abc','desktop','bash']}
         run(*COMPOSE,*args[action])
     elif action=='open':
-        run('open','http://'+output(*COMPOSE,'port','desktop','3000')+'/')
+        run('open','http://'+output(*COMPOSE,'port',owner,'3000')+'/')
     elif action=='check':
         run('sh','scripts/check-desktop.sh')
     elif action in ('files-in','files-out'):
@@ -326,7 +373,7 @@ def main(action):
             if action=='update':
                 candidate=project+':build-'+nonce().lower()
                 flags=[] if os.getenv('UPDATE_MODE')=='cached' else ['--pull','--no-cache']
-                run(*COMPOSE,'build',*flags,'desktop',env=dict(os.environ,AC_IMAGE=candidate))
+                run('docker','compose','-f','compose.yaml','build',*flags,'desktop',env=dict(os.environ,AC_IMAGE=candidate))
             else:
                 candidate=state.get('previous_image')
                 require(candidate and image_id(candidate)==state['previous_id'],'No verified rollback image')

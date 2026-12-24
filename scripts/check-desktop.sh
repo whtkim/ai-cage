@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-url=http://$(docker compose port desktop 3000)
+url=http://$(docker compose port "${AC_PORT_SERVICE:-desktop}" 3000)
 curl -fsS "$url/" | grep -o "devicePixelRatio[^<]*"
 docker compose exec -T -u abc desktop bash -se <<'CHECK'
 set -o pipefail
@@ -53,7 +53,7 @@ test -s /usr/local/share/aicage/packages.tsv
 pgrep -x xfdesktop >/dev/null
 pgrep -x xfce4-panel >/dev/null
 test -z "$(cat /proc/net/if_inet6)"
-if [[ $DNS_IPV4_ONLY == true ]]; then
+if [[ $DNS_IPV4_ONLY == true && -z ${AC_DNS:-} ]]; then
     python3 - <<'DNS'
 import socket,struct
 # Resolve the Compose service on the local Docker network. No external lookup.

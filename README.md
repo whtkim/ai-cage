@@ -1,4 +1,47 @@
-# AICage 本地桌面 · 0.6.0
+# AICage 本地桌面 · 0.7.0
+
+## 多桌面网络模式
+
+每个实例使用独立的 `.env.<名称>`，项目名、端口、主目录卷和身份卷按实例隔离。
+例如创建以下两个本地配置文件（不提交到 Git）：
+
+```dotenv
+# .env.direct
+COMPOSE_PROJECT_NAME=ac07-direct
+DESKTOP_PORT=15307
+DESKTOP_HOSTNAME=ac07-direct
+NETWORK_MODE=direct
+```
+
+```dotenv
+# .env.gateway
+COMPOSE_PROJECT_NAME=ac07-gateway
+DESKTOP_PORT=15308
+DESKTOP_HOSTNAME=ac07-gateway
+NETWORK_MODE=gateway
+PROXY_HOST=host.docker.internal
+PROXY_PORT=10808
+DNS_DOH_SERVER=1.1.1.1
+```
+
+```sh
+make PROFILE=direct up
+make PROFILE=gateway up
+make PROFILE=gateway network ports
+make PROFILE=gateway check dns-check proxy-check
+make PROFILE=direct network-check
+```
+
+其他名称同理。所有管理命令都要带对应 PROFILE；不指定时使用默认 .env。
+勿直接执行 docker compose up，基础 Compose 只有直连服务。不同网络模式须用不同项目名。
+按需设置 EXPOSE_PORTS=5173:5173,18080:8080，仅绑定本机 TCP。共享路径显式配置，避免跨项目复用。
+
+gateway 使用独立 sing-box 网关、IPv4 DoH、SOCKS5 和默认拒绝的出站防火墙。
+PROXY_HOST 可用宿主机别名或 IPv4；可选 PROXY_USERNAME 和 PROXY_PASSWORD 必须成对配置。
+配置文件和 .aicage 内的代理凭据是明文，请限制访问。宿主机 SOCKS5 自身的分流由宿主机决定。
+代理故障不会切换直连。网关模式关闭 Docker 自动重启，Docker 重启后用相应 PROFILE 重新 up。
+修改网关配置前保存工作，先以旧配置执行 make PROFILE=gateway down，再修改并 up。
+脚本 scripts/test-network.py 仅用于上述专用测试实例，会临时中断网关公网连接。
 
 **从 V0.4 升级请先阅读 [迁移与恢复手册](docs/operations.md)，不要先运行 make up。** 新版采用不同项目名和外部卷，不会自动接管旧桌面。
 
