@@ -13,6 +13,7 @@ import secrets
 import socket
 import subprocess as sp
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +73,16 @@ def records():
     return result
 
 
+def wait_port(port):
+    for attempt in range(21):
+        try:
+            return allocate(set(),port)
+        except ValueError:
+            if attempt==20:
+                raise
+            time.sleep(0.25)
+
+
 def allocate(used, requested=None):
     for port in ([requested] if requested is not None else range(3001, 65536)):
         require(1024 <= port <= 65535,'Invalid desktop port')
@@ -79,7 +90,9 @@ def allocate(used, requested=None):
             continue
         with socket.socket() as sock:
             try:
+                sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
                 sock.bind(('127.0.0.1',port))
+                sock.listen(1)
             except OSError:
                 continue
         return port
@@ -344,11 +357,15 @@ def copy_home(src,dst):
     save(dst)
 
 
-def clone(a):
+def clone(a, expected_project=None):
     require(a.source in records(),'Unknown source')
     require(a.mode!='full' or a.include_private,'Full copy includes credentials; confirm with --include-private')
     with lock(STORE/a.source/'operation.lock'):
         src=records()[a.source]
+        if expected_project is not None:
+            require(src['project']==expected_project and not src.get('removed') and
+                    not src.get('copy_pending') and src['network']==a.network,
+                    'Source has changed')
         if a.mode=='full':
             require(status(src,services())=='stopped','Stop source before full clone')
         dst=create(a,snapshot(src))
@@ -406,6 +423,8 @@ def parser():
     p = argparse.ArgumentParser(prog='aicage')
     sub = p.add_subparsers(dest='op',required=True)
     credentials.register(sub)
+    web=sub.add_parser('console')
+    web.add_argument('--port',type=int,default=16000)
     projects.register(sub)
     create_parser = sub.add_parser('create')
     create_parser.add_argument('name')
@@ -479,6 +498,9 @@ def parser():
 
 def execute(a):
     STORE.mkdir(parents=True,exist_ok=True)
+    if a.op=='console':
+        from scripts.console import serve
+        return serve(a.port)
     if a.op=='template':
         return template(a)
     if a.op=='project' and a.operation=='templates':
@@ -578,7 +600,7 @@ def execute(a):
         if a.op=='stop':
             return task(c,'down')
         if status(c,services())=='stopped':
-            allocate(set(),c['port'])
+            wait_port(c['port'])
         task(c,'up')
         print('http://127.0.0.1:%d/' % c['port'])
 

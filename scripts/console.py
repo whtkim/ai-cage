@@ -1,0 +1,356 @@
+"""Loopback-only AICage console. No generic CLI or shell endpoint."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import re
+import subprocess as sp
+import sys
+import threading
+import tarfile
+import shutil
+from datetime import datetime, timezone
+import time
+from http.client import HTTPConnection, HTTPException
+from scripts import instances as core
+from scripts import console_network as net
+from scripts import console_diagnostics as diag
+
+STATIC=core.ROOT/'console'
+MUTEX=threading.Lock()
+BUSY=set()
+STAGES={}
+
+
+def wait_desktop(port):
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        conn=HTTPConnection('127.0.0.1',int(port),timeout=2)
+        try:
+            conn.request('HEAD','/')
+            if conn.getresponse().status==200:
+                return
+        except (OSError,HTTPException):
+            pass
+        finally:
+            conn.close()
+        time.sleep(0.5)
+    raise RuntimeError('容器已启动，桌面响应超时，请检查实例日志')
+
+
+def cli(*args):
+    result=sp.run([sys.executable,str(core.ROOT/'aicage'),*args],
+                  cwd=core.ROOT,capture_output=True,text=True)
+    if result.returncode:
+        raise RuntimeError(diag.failure(result.stderr))
+    return result.stdout
+
+
+BACKUP_OPS=('backup','restore','deleteBackup')
+MANAGEMENT=('edit','clone','remove','recover','purge','network','probe',*BACKUP_OPS)
+PARTS=('manifest.json','home.tar.gz','identity.tar.gz','checksums.txt')
+BACKUP_ID=r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}'
+
+
+def backup_root(c):
+    root=core.HOME/'backups'/c['project']
+    if root.is_symlink() or root.parent.is_symlink():
+        raise ValueError('备份路径异常')
+    return root
+
+
+def backup_path(c, ident):
+    if not isinstance(ident,str) or not re.fullmatch(BACKUP_ID,ident):
+        raise ValueError('备份编号无效')
+    path=backup_root(c)/ident
+    if path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()}!=set(PARTS):
+        raise ValueError('备份不存在或目录异常')
+    for part in path.iterdir():
+        if part.is_symlink() or not part.is_file() or part.stat().st_nlink!=1:
+            raise ValueError('备份文件异常')
+    manifest=json.loads((path/'manifest.json').read_text())
+    if not isinstance(manifest,dict) or manifest.get('project')!=c['project'] or manifest.get('created')!=ident:
+        raise ValueError('备份与实例不匹配')
+    return path
+
+
+def history(c):
+    result=[]
+    for folder in sorted(backup_root(c).glob('*'),reverse=True):
+        if not re.fullmatch(BACKUP_ID,folder.name):
+            continue
+        path=backup_path(c,folder.name)
+        created=datetime.strptime(path.name[:16],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
+        result.append(dict(id=path.name,created=created.isoformat(),
+                           size=sum((path/f).stat().st_size for f in PARTS)))
+    return result
+
+
+def backup_action(c,data):
+    action=data['action']
+    if action!='backup':
+        path=backup_path(c,data.get('backup'))
+        if data.get('check')!=path.name[-8:]:
+            raise ValueError('备份确认码不匹配')
+        if action=='deleteBackup':
+            shutil.rmtree(path)
+            return
+    if core.status(c,core.services())!='stopped':
+        raise ValueError('请先停止实例')
+    if action=='backup':
+        state=core.runtime(c)
+        try:
+            sp.run(['docker','run','--rm','--network','none','--read-only',
+                    '--mount','type=volume,src='+state['identity']+',dst=/id,readonly,volume-nocopy',
+                    '--entrypoint','grep',state['image'],'-qxE','[0-9a-f]{32}','/id/machine-id'],
+                   check=True,capture_output=True)
+        except sp.CalledProcessError as exc:
+            raise ValueError('身份卷未通过检查，请确认实例已首次启动并正常停止') from exc
+    core.task(c,action,CONFIRM=c['project'],BACKUP=data['backup'] if action=='restore' else '')
+
+
+def manage(data):
+    name=data.get('name')
+    action=data['action']
+    if not isinstance(name,str) or not re.fullmatch('[a-z][a-z0-9-]{0,29}',name):
+        raise ValueError('实例名无效')
+    if action=='clone':
+        source=core.records()[name]
+        dest=data.get('destination')
+        mode=data.get('mode')
+        if not isinstance(dest,str) or not re.fullmatch('[a-z][a-z0-9-]{0,29}',dest) or dest in core.records():
+            raise ValueError('新实例名无效或已占用')
+        if mode not in ('environment','full') or not data.get('project'):
+            raise ValueError('克隆参数无效')
+        args=['clone',name,dest,'--mode',mode,'--network',source['network']]
+        if mode=='full':
+            if data.get('confirm')!=name:
+                raise ValueError('请确认复制个人数据')
+            args.append('--include-private')
+        if source['network']=='gateway':
+            port=data.get('proxyPort')
+            if type(port)!=int or not 1<=port<=65535:
+                raise ValueError('目标代理端口无效')
+            args.extend(['--proxy-port',str(port)])
+        options=core.parser().parse_args(args)
+        options.source,options.name=name,dest
+        core.clone(options,data['project'])
+        return
+    if action not in MANAGEMENT or data.get('confirm')!=name:
+        raise ValueError('需要确认实例名')
+    with core.lock(core.STORE/name/'operation.lock'):
+        c=core.records()[name]
+        if (data.get('project')!=c['project'] or c.get('copy_pending') or
+                bool(c.get('removed'))!=(action in ('recover','purge'))):
+            raise ValueError('实例已更改，请刷新')
+        if action in BACKUP_OPS:
+            return backup_action(c,data)
+        if action=='probe':
+            if core.status(c,core.services())!='running':
+                raise ValueError('请先启动实例')
+            return net.probe(c,data.get('publicIP') is True)
+        if action=='purge':
+            if data.get('erase') is not True:
+                raise ValueError('请确认永久删除数据卷')
+            return core.purge(c)
+        if action=='recover':
+            del c['removed']
+        else:
+            if core.services().get(c['project']):
+                raise ValueError('请先停止实例')
+            if action=='network':
+                with core.lock(core.HOME/'registry.lock'):
+                    return net.configure(c,data)
+            if action=='remove':
+                c['removed']=True
+            else:
+                changes=data.get('changes')
+                if not isinstance(changes,dict) or not changes:
+                    raise ValueError('没有变更')
+                for field,value in changes.items():
+                    if field not in core.FIELDS or not isinstance(value,str) or not 1<=len(value)<=80:
+                        raise ValueError('配置字段无效')
+                    group,key=field.split('.')
+                    if (not isinstance(data.get('before'),dict) or
+                            data['before'].get(field)!=c[group][key]):
+                        raise ValueError('配置已更改，请重新打开详情')
+                    c[group][key]=value
+        core.save(c)
+
+
+def command(data):
+    name=data.get('name')
+    action=data.get('action')
+    if not isinstance(name,str) or not re.fullmatch('[a-z][a-z0-9-]{0,29}',name):
+        raise ValueError('名称须以小写字母开头，限 30 位小写字母、数字或短横线')
+    c=core.records().get(name)
+    if action=='create':
+        if c:
+            raise ValueError('该实例已存在')
+        template=data.get('template')
+        mode=data.get('network')
+        if template not in ('base','developer','ai','full') or mode not in ('direct','gateway'):
+            raise ValueError('模板或网络模式无效')
+        if core.template_path(template).exists():
+            raise ValueError('同名自定义模板已存在，请通过 CLI 创建')
+        args=['create',name,'--template',template,'--network',mode]
+        for key in ('port','proxy-port','cpu','memory'):
+            value=data.get(key)
+            if key=='port' and type(value)==int and value==0:
+                continue
+            if key!='proxy-port' or mode=='gateway':
+                if type(value)!=int or not 1<=value<=65535:
+                    raise ValueError('参数超出范围')
+                if key=='port' and value<1024:
+                    raise ValueError('桌面端口至少为 1024')
+                if key in ('cpu','memory') and value>64:
+                    raise ValueError('资源限制过大')
+                args.extend(['--'+key,str(value)+('g' if key=='memory' else '')])
+        return args
+    if not c or c.get('removed') or c.get('copy_pending') or data.get('project')!=c['project']:
+        raise ValueError('实例已更改，请刷新')
+    if action not in ('start','stop','restart'):
+        raise ValueError('不支持的操作')
+    if action!='start' and data.get('confirm')!=name:
+        raise ValueError('需要确认')
+    return [action,name]
+
+
+def display_config(c):
+    desktop = c['desktop']
+    return dict(timezone=desktop['timezone'], language=desktop['language'],
+                scale=desktop['scale'],
+                proxy_port=c['proxy_port'] if c['network']=='gateway' else None)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,status,obj,mime='application/json'):
+        data=obj if isinstance(obj,bytes) else json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(len(data)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def valid(self):
+        return self.headers.get('Host')==self.server.authority
+
+    def do_GET(self):
+        if not self.valid():
+            return self.reply(403,{})
+        try:
+            match=re.fullmatch(r'/api/backups/([a-z][a-z0-9-]{0,29})/(ac8-[a-z0-9-]+)(?:/('+BACKUP_ID+'))?',self.path)
+            if match:
+                name,project,ident=match.groups()
+                c=core.records().get(name)
+                if not c or c['project']!=project or c.get('removed') or c.get('copy_pending'):
+                    return self.reply(404,{})
+                if not ident:
+                    return self.reply(200,history(c))
+                if self.headers.get('Sec-Fetch-Site')!='same-origin':
+                    return self.reply(403,{})
+                with core.lock(core.STORE/name/'operation.lock'):
+                    c=core.records().get(name)
+                    if not c or c['project']!=project or c.get('removed'):
+                        return self.reply(404,{})
+                    path=backup_path(c,ident)
+                    self.send_response(200)
+                    self.send_header('Content-Type','application/x-tar')
+                    self.send_header('Content-Disposition',f'attachment; filename="{name}-{ident}.tar"')
+                    self.send_header('Cache-Control','no-store')
+                    self.end_headers()
+                    try:
+                        with tarfile.open(fileobj=self.wfile,mode='w|') as bundle:
+                            for part in PARTS:
+                                bundle.add(path/part,arcname=ident+'/'+part,recursive=False)
+                    except OSError:
+                        self.close_connection=True
+                    return
+            if self.path=='/api/profiles':
+                return self.reply(200,sorted(p.stem for p in (core.HOME/'proxies').glob('*.json')
+                                             if p.is_file() and not p.is_symlink()))
+            if self.path=='/api/instances':
+                live=core.services()
+                with MUTEX:
+                    busy=BUSY.copy()
+                    stages=STAGES.copy()
+                rows=[dict(name=c['name'],project=c['project'],network=c['network'],
+                           port=c['port'],software=c.get('software','base'),resources=c['resources'],
+                           config=display_config(c),net=net.settings(c),stage=stages.get(c['project']),
+                           state='busy' if c['name'] in busy else core.status(c,live))
+                      for c in core.records().values() if not c.get('copy_pending')]
+                return self.reply(200,rows)
+            if self.path=='/api/stats':
+                return self.reply(200,json.loads(cli('stats','--json')))
+            files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),
+                   '/app.css':('app.css','text/css')}
+            if self.path in files:
+                path,mime=files[self.path]
+                return self.reply(200,(STATIC/path).read_bytes(),mime)
+            if re.fullmatch(r'/icons/[a-z0-9-]+\.svg',self.path):
+                path=STATIC/'node_modules/lucide-static'/self.path[1:]
+                if path.is_file():
+                    return self.reply(200,path.read_bytes(),'image/svg+xml')
+            self.reply(404,{})
+        except (OSError,ValueError,RuntimeError,sp.SubprocessError):
+            self.reply(503,{'error':'读取失败，请检查 Docker 和实例配置'})
+
+    def do_POST(self):
+        if (not self.valid() or self.path!='/api/action' or
+            self.headers.get('Origin')!='http://'+self.server.authority or
+            self.headers.get('Content-Type')!='application/json' or self.headers.get('X-AICage')!='1'):
+            return self.reply(403,{})
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<=2048:
+                return self.reply(400,{})
+            data=json.loads(self.rfile.read(size))
+            if not isinstance(data,dict) or not isinstance(data.get('name'),str):
+                return self.reply(400,{})
+            if data.get('action') in ('logs','health'):
+                c=core.records().get(data['name'])
+                if not c or c.get('removed') or c.get('copy_pending') or c['project']!=data.get('project'):
+                    raise ValueError('实例已更改，请刷新')
+                result=diag.logs(c,data.get('service')) if data['action']=='logs' else diag.health(c)
+                return self.reply(200,{'ok':True,'result':result})
+            args=None if data.get('action') in MANAGEMENT else command(data)
+            name=data['name']
+            starting=args and args[0] in ('start','restart')
+            with MUTEX:
+                if name in BUSY:
+                    raise ValueError('该实例正在处理其他请求')
+                BUSY.add(name)
+                if starting:
+                    STAGES[data['project']]='正在重建容器' if args[0]=='restart' else '正在启动容器'
+            try:
+                result=None
+                if args is None:
+                    result=manage(data)
+                else:
+                    cli(*args)
+                if starting:
+                    with MUTEX:
+                        STAGES[data['project']]='等待桌面响应'
+                    wait_desktop(core.records()[name]['port'])
+            finally:
+                with MUTEX:
+                    BUSY.discard(name)
+                    if starting:
+                        STAGES.pop(data['project'],None)
+            self.reply(200,{'ok':True,'result':result})
+        except (ValueError,RuntimeError) as exc:
+            self.reply(400,{'error':str(exc)})
+        except KeyError:
+            self.reply(400,{'error':'实例不存在或时区无效'})
+        except (OSError,sp.SubprocessError):
+            self.reply(500,{'error':'操作失败'})
+
+
+def serve(port):
+    if not (STATIC/'node_modules/lucide-static/icons/monitor.svg').is_file():
+        raise ValueError('Run npm ci --prefix console')
+    with ThreadingHTTPServer(('127.0.0.1',port),Handler) as server:
+        server.authority='127.0.0.1:'+str(server.server_port)
+        print('http://'+server.authority,flush=True)
+        server.serve_forever()

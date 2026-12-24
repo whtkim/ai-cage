@@ -311,7 +311,15 @@ def main(action):
     if profile:
         require('NETWORK_MODE' in env and 'DESKTOP_PORT' in env and project!='aicage-v07',
                 'Set a unique COMPOSE_PROJECT_NAME, NETWORK_MODE and DESKTOP_PORT')
-    require(state.get('network_mode',mode)==mode,'Use a separate project for each mode')
+    if state.get('network_mode',mode)!=mode:
+        match=re.fullmatch(r'ac8-([a-z][a-z0-9-]{0,29})-[a-f0-9]{12}',project)
+        require(os.getenv('AC_REGISTRY') and match and mode in ('direct','gateway'),
+                'Use a separate project for each mode')
+        record=json.loads((registry/'instances'/match.group(1)/'instance.json').read_text())
+        require(record['project']==project and record['network']==mode and not record.get('removed'),
+                'Network mode differs from registered instance')
+        require(not output('docker','ps','-aq','--filter','label=com.docker.compose.project='+project).strip(),
+                'Remove old containers before switching network mode')
     if action=='up':
         state['network_mode']=mode
     owner='desktop'
