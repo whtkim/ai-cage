@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V0.5 offline, copy-on-restore lifecycle. No deletion of managed volumes."""
+"""Offline, copy-on-restore lifecycle. No deletion of managed volumes."""
 import datetime as dt
 import fcntl
 import hashlib
@@ -163,6 +163,74 @@ def config():
     return json.loads(output(*COMPOSE,'config','--format','json'))
 
 
+def mount_plan(env):
+    keys = {name: 'AICAGE_'+name for name in ('SHARED','WORKSPACE','REFERENCE')}
+    for key in env:
+        match = re.fullmatch(r'AICAGE_MOUNT_([A-Z][A-Z0-9_]{0,39})_DIR',key)
+        if match:
+            name = match[1]
+            require(name not in keys, 'Reserved mount: '+name)
+            keys[name] = key[:-4]
+    result = []
+    for name,key in keys.items():
+        value = env.get(key+'_DIR')
+        if not value:
+            continue
+        mode = env.get(key+'_MODE','rw' if name=='SHARED' else 'ro')
+        require(mode in ('rw','ro') and (name!='REFERENCE' or mode=='ro'), 'Invalid mode: '+key)
+        path = Path(value)
+        require(path.is_absolute() and path.is_dir() and not path.is_symlink(), 'Expected existing absolute directory: '+value)
+        path = path.resolve(strict=True)
+        home = Path.home().resolve()
+        require(path != home and path not in home.parents and path not in (ROOT,*ROOT.parents)
+                and '$' not in str(path), 'Unsafe shared root: '+value)
+        for item in result:
+            other = Path(item['source'])
+            require(path!=other and path not in other.parents and other not in path.parents,
+                    'Overlapping directories: '+value)
+        require(os.access(path,os.R_OK|os.X_OK|(os.W_OK if mode=='rw' else 0)), 'Access denied: '+value)
+        result.append(dict(type='bind',source=str(path),target='/mnt/'+name.lower(),
+                           read_only=mode=='ro',bind={'create_host_path':False}))
+    return result
+
+
+def configure_mounts(action):
+    env = dict(line.split('=',1) for line in output(*COMPOSE,'config','--environment').splitlines()
+               if line.startswith('AICAGE_') and '=' in line)
+    mounts = mount_plan(env)
+    if action=='shared':
+        path = next((m['source'] for m in mounts if m['target']=='/mnt/shared'),None)
+        require(path,'Set AICAGE_SHARED_DIR first')
+        run('open',path)
+        return
+    if action in ('mounts','mounts-check'):
+        if not mounts:
+            print('No shared directories configured')
+        for m in mounts:
+            print(m['source'],'->',m['target'],'ro' if m['read_only'] else 'rw')
+    if mounts:
+        override = directory/'mounts.json'
+        override.write_text(json.dumps({'services':{'desktop':{'volumes':mounts}}}))
+        COMPOSE.extend(['-f',str(override)])
+        actual = [m for m in config()['services']['desktop']['volumes'] if m['type']=='bind']
+        def signature(m):
+            return m['source'],m['target'],m.get('read_only',False)
+        require(sorted(map(signature,actual))==sorted(map(signature,mounts)), 'Unexpected bind configuration')
+    if action=='mounts-check':
+        cid = output(*COMPOSE,'ps','-q','desktop')
+        if not cid:
+            print('Offline: host checks only')
+            return
+        actual = json.loads(output('docker','inspect','-f','{{json .Mounts}}',cid))
+        live = {(m['Source'],m['Destination'],not m['RW']) for m in actual if m['Type']=='bind' and m['Destination'].startswith('/mnt/')}
+        require(live=={(m['source'],m['target'],m['read_only']) for m in mounts},'Mounts changed; run make up')
+        for m in mounts:
+            run(*COMPOSE,'exec','-T','-u','abc','desktop','sh','-ec',
+                'test -r "$1" && test -x "$1" || exit 1; if [ "$2" = rw ]; then test -w "$1"; fi',
+                'check',m['target'],'ro' if m['read_only'] else 'rw')
+        print('Live mounts verified')
+
+
 def main(action):
     global project, directory, pointer, backups, state
     project=config()['name']
@@ -189,6 +257,10 @@ def main(action):
     for role,alias in [('home','desktop-data'),('identity','desktop-identity')]:
         require(cfg['volumes'][alias]['external'] and cfg['volumes'][alias]['name']==state[role], 'Volume mismatch')
     names={key:state[key] for key in ROLES}
+    if action in ('mounts','mounts-check','shared','up'):
+        configure_mounts(action)
+        if action!='up':
+            return
     if action=='version':
         print('AICage',VERSION,project,state)
         print('Image:',image_id(state['image']))

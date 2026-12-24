@@ -1,5 +1,5 @@
 """Explicit Finder <-> Thunar file clipboard transfer. No daemon, host mount or HTTP endpoint."""
-import json, os, stat, subprocess as sp, sys, tempfile
+import io, json, os, stat, subprocess as sp, sys, tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -72,7 +72,6 @@ def linux(action):
         send(paths,sys.stdout.buffer)
 
 def mac(action):
-    import io
     with tempfile.TemporaryDirectory() as tmp:
         binary=str(Path(tmp)/'fileboard')
         sp.run(['clang','-fobjc-arc','-framework','AppKit',str(Path(__file__).with_name('fileboard.m')),'-o',binary],check=True)

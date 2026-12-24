@@ -9,12 +9,13 @@ import socket
 import subprocess as sp
 import sys
 import tempfile
+import tarfile
 import time
 
 src=Path(__file__).resolve().parents[1]
-project='ac05test-'+secrets.token_hex(6)
+project='ac06test-'+secrets.token_hex(6)
 legacy=project+'-legacy'
-env={k:v for k,v in os.environ.items() if not k.startswith(('COMPOSE_', 'AC_'))}
+env={k:v for k,v in os.environ.items() if not k.startswith(('COMPOSE_', 'AC_', 'AICAGE_'))}
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0))
     port=sock.getsockname()[1]
@@ -84,7 +85,22 @@ def fixture():
 
 def test():
     print('Isolated project:',project,'port:',port,flush=True)
+    shared = root/'Shared'
+    ref = root/'Reference'
+    shared.mkdir()
+    ref.mkdir()
+    env.update(AICAGE_SHARED_DIR=str(shared), AICAGE_REFERENCE_DIR=str(ref))
+    (shared/'host-only.txt').write_text('host')
+    (ref/'中文 #1.txt').write_text('reference')
+    check('Overlapping' in task('mounts',AICAGE_WORKSPACE_DIR=str(ref),expect=False),'reject overlap')
+    check('Invalid mode' in task('mounts',AICAGE_REFERENCE_MODE='rw',expect=False),'lock reference mode')
     start()
+    task('mounts-check')
+    command(*compose,'exec','-T','-u','abc','desktop','sh','-ec',
+            'test "$(cat /config/Desktop/Shared/host-only.txt)" = host; '
+            'test "$(cat "/mnt/reference/中文 #1.txt")" = reference; '
+            'if touch /mnt/reference/blocked; then exit 1; fi; printf linux > /mnt/shared/reply')
+    check((shared/'reply').read_text()=='linux' and not (ref/'blocked').exists(),'bidirectional bind + read-only')
     cid=command(*compose,'ps','-q','desktop')
     desc=json.loads(command('docker','inspect',cid))[0]
     limits=desc['HostConfig']
@@ -124,6 +140,8 @@ echo '/* user preference */' >> /config/.config/gtk-3.0/gtk.css
     task('backup')
     ident=task('backup-list').splitlines()[-1]
     backup=root/'backups'/project/ident
+    with tarfile.open(backup/'home.tar.gz') as archive:
+        check(not any(m.name.endswith('/host-only.txt') for m in archive),'host data excluded')
     check(backup.stat().st_mode & 0o077 == 0,'private backup')
     before=state()
     manifest=backup/'manifest.json'
@@ -136,6 +154,7 @@ echo '/* user preference */' >> /config/.config/gtk-3.0/gtk.css
     task('reset')
     start()
     check(x('test ! -e /config/fixture; cat /etc/machine-id')==mid,'reset retains identity')
+    check(x('cat /config/Desktop/Shared/reply')=='linux','reset preserves shared data')
     task('down')
     task('restore',BACKUP=ident)
     start()
@@ -145,9 +164,9 @@ echo '/* user preference */' >> /config/.config/gtk-3.0/gtk.css
     fixture()
     image=lambda:command('docker','image','inspect','--format','{{.Id}}',state()['image'])
     original=image()
-    check(command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']).find('0.5.0')>=0,'original version')
+    check(command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']).find('0.6.0')>=0,'original version')
     # Change the version label in the private copy, not the source checkout.
-    (root/'VERSION').write_text('0.5.0-test\n')
+    (root/'VERSION').write_text('0.6.0-test\n')
     task('update',UPDATE_MODE='cached')
     check(image()!=original,'independent update image')
     task('rollback')
@@ -175,8 +194,9 @@ def cleanup():
             command('docker','image','rm',tag)
 
 
-with tempfile.TemporaryDirectory(prefix=project) as tmp:
-    root=Path(tmp)
+(src/'.aicage').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(prefix=project,dir=src/'.aicage') as tmp:
+    root=Path(tmp).resolve()
     for name in ['docker','desktop','scripts']:
         shutil.copytree(src/name,root/name)
     for name in ['VERSION','compose.yaml']:

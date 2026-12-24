@@ -8,23 +8,7 @@ function reportPaste(message) {
     document.body.appendChild(tip);
     setTimeout(()=>tip.remove(),4200);
 }
-async function pasteFiles(files) {
-    if (files.length>64 || files.reduce((sum,file)=>sum+file.size,0)>134217728)
-        throw Error('Use the Files panel for large transfers');
-    const folder='Paste-'+crypto.randomUUID();
-    const names=new Set();
-    for (const file of files) {
-        if (!file.name || /[\\/\x00-\x1f]/.test(file.name) || ['.','..'].includes(file.name) || names.has(file.name))
-            throw Error('Invalid or duplicate filename');
-        names.add(file.name);
-        const res=await fetch(new URL('api/upload',location.href),{
-            method:'POST',redirect:'error',body:file,
-            headers:{'Content-Type':'application/octet-stream','X-Upload-Path':encodeURIComponent(folder+'/'+file.name)}
-        });
-        if (!res.ok) throw Error('Upload failed: '+res.status);
-    }
-    reportPaste('✓ '+files.length+' → ~/Transfers/'+folder.slice(0,14)+'…');
-}
+const pasteFiles=acUploadFiles;
 async function forwardPaste(ticket,text,files,shift) {
     if(ticket!==pasteTicket || !r() || !i() || d())return;
     const image=files.length===1 && /^image\/(png|jpeg|webp)$/.test(files[0].type);

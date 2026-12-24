@@ -1,4 +1,4 @@
-# AICage 本地桌面 · 0.5.0
+# AICage 本地桌面 · 0.6.0
 
 **从 V0.4 升级请先阅读 [迁移与恢复手册](docs/operations.md)，不要先运行 make up。** 新版采用不同项目名和外部卷，不会自动接管旧桌面。
 
@@ -38,7 +38,7 @@
 - DESKTOP_SCALE=2 为 Retina，普通屏或高负载时改为 1。保持浏览器缩放 100%；
   连接后 make check 显示的屏幕宽高应接近网页视口宽高乘以倍率。DESKTOP_FPS 默认 60，
   DESKTOP_CRF 默认 20。浏览器已保存的串流偏好可能覆盖初始值。
-- 不挂载 Mac 文件夹；中文字体、输入模块和 Mousepad 随镜像安装，个人文件仍在 /config。
+- 默认不挂载 Mac 文件夹；中文字体、输入模块和 Mousepad 随镜像安装，个人文件仍在 /config。
 
 ## Chrome 与桌面快捷方式
 
@@ -51,6 +51,29 @@ docker/chrome.json 以 https://github.com/moby/profiles/blob/main/seccomp/defaul
 规则作用于整个 desktop 容器，未授予 SYS_ADMIN，也未关闭 Chrome 沙箱。升级 Docker 时需复核此配置。
 若要回退，删除 compose.yaml 的 security_opt 配置并重新创建容器；届时 Chrome 可能无法启动。
 
+## 共享目录
+
+在 .env 中填写已存在且 Docker Desktop 可访问的绝对路径，留空关闭。示例：
+
+```dotenv
+AICAGE_SHARED_DIR=/Users/example/Shared
+AICAGE_WORKSPACE_DIR=/Users/example/Project
+AICAGE_WORKSPACE_MODE=rw
+AICAGE_REFERENCE_DIR=/Users/example/Reference
+AICAGE_MOUNT_DOCS_DIR=/Users/example/Docs
+AICAGE_MOUNT_DOCS_MODE=ro
+```
+
+依次挂到 /mnt/shared、/mnt/workspace、/mnt/reference、/mnt/docs。
+Shared 默认 rw，可设 AICAGE_SHARED_MODE=ro；Reference 固定只读，其他默认只读。
+自定义名称用大写字母开头，后续可用大写字母、数字、下划线，共最多 40 字符。
+不要挂载密钥、用户主目录或相互嵌套的路径。rw 下的修改和删除会直接影响 Mac 原件。
+宿主机文件不进入 AICage 备份，须另外备份。
+
+运行 `make mounts` 预览，保存桌面工作后 `make up` 应用，再用 `make mounts-check` 校验。
+`make shared` 在 Finder 打开 Shared，Linux 桌面也有同名入口。VS Code 可打开 /mnt/workspace。
+移除挂载时清空对应变量，再运行 `make up`。重启不会重新加载挂载配置。
+
 ## 剪贴板、文件传输、实例设置
 
 浏览器建议使用 Mac 原生 Chrome，访问 http://127.0.0.1:3000/ 后点击桌面并允许站点剪贴板权限。
@@ -60,7 +83,8 @@ docker/chrome.json 以 https://github.com/moby/profiles/blob/main/seccomp/defaul
 - 文本：Mac 复制 → 桌面应用 Cmd+V；反向在桌面 Ctrl+C → Mac Cmd+V。
   终端使用 Ctrl+Shift+C/V 或菜单。内置浏览器的模拟按键不代表原生 Cmd+V。
 - 图像：CLIPBOARD_IMAGES=true。优先使用 PNG 截图和支持粘贴图片的应用。单张图片按图像处理。
-- 普通文件：若浏览器通过 paste 事件提供文件，Cmd+V 上传到 Linux 的 ~/Transfers/Paste-…。
+- 拖入普通文件或用 Cmd+V 粘贴浏览器提供的文件，每批 1–64 个，按顺序上传至独立的 ~/Transfers/Paste-…。
+  同名自动编号，顶部显示总字节进度。中途失败时，已经上传的文件仍保留。单张图片粘贴沿用图片剪贴板。
   反向可在 Linux 文件管理器将文件复制到 ~/Transfers，再用网页侧栏「文件」下载。
   FILE_TRANSFERS=upload,download；可只开 upload、download 或设 none。关闭 CLIPBOARD_ENABLED
   不会单独关闭侧栏文件传输。目录上传和大文件优先使用侧栏。

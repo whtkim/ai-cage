@@ -56,11 +56,11 @@ RUN set -eu; rm -f /etc/xdg/autostart/org.fcitx.Fcitx5.desktop; fc-cache -f && c
     sed "s|<head>|<head><script>Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:$s})</script>|" /usr/share/selkies/web/index.html > "$dir/index.html"; \
     grep -q devicePixelRatio "$dir/index.html" || exit 1; done
 
-COPY runtime/paste.js runtime/patch-client.py /tmp/
-RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/patch-client.py
+COPY runtime/paste.js runtime/transfers.js runtime/patch-client.py /tmp/
+RUN python3 /tmp/patch-client.py && rm /tmp/paste.js /tmp/transfers.js /tmp/patch-client.py
 COPY runtime/fileboard.py /usr/local/bin/aicage-fileboard
 
-ARG APP_VERSION=0.5.0
+ARG APP_VERSION=0.6.0
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 RUN set -eu; src=/usr/share/applications/com.microsoft.VSCode.desktop; \
     if [ ! -s "$src" ]; then src=/usr/share/applications/code.desktop; fi; \
