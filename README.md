@@ -1,6 +1,32 @@
-# AICage 本地桌面 · 0.7.0
+# AICage 本地桌面 · 0.8.1
 
-## 多桌面网络模式
+## 实例 CLI
+
+在仓库根目录运行，需 Python 3.9+ 和 Docker Compose v2。默认注册目录为
+`~/.aicage`，可用 `AICAGE_HOME` 选择独立目录。实例配置使用 JSON，
+存储在 instances/名称/instance.json，运行状态在 runtime/项目名 下。
+CLI 不导入旧的 PROFILE 或项目 .env。新实例的主目录和身份卷在创建时分配，
+首次启动时初始化桌面及 machine-id。未传端口时从 3001 起分配。
+
+```sh
+./aicage create work --start
+./aicage create dev --network gateway --proxy-port 10808 --start
+./aicage list --json
+./aicage doctor work
+./aicage network-check dev
+./aicage stop work
+./aicage config set work resources.cpu 4
+./aicage start work
+./aicage open work
+```
+
+stop 删除容器和临时网络，保留实例记录、端口和数据卷，容器可写层不保留。
+restart 执行 stop 后再 start。启动失败时保留已注册配置，可修复后执行 start。
+每个实例的操作加锁；list 显示容器状态，网络连通性请单独执行 network-check。
+测试可在子 shell 中设置 `export AICAGE_HOME="$PWD/.aicage/lab08"`，与日常实例分离。
+运行 `python3 -m unittest scripts.test_instances` 检查注册和端口逻辑。
+
+## 旧版 Makefile 多桌面网络模式
 
 每个实例使用独立的 `.env.<名称>`，项目名、端口、主目录卷和身份卷按实例隔离。
 例如创建以下两个本地配置文件（不提交到 Git）：

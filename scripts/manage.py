@@ -246,6 +246,12 @@ def main(action):
             'Reserved legacy or invalid project name. Use a distinct COMPOSE_PROJECT_NAME.')
     directory=ROOT/'.aicage'/project
     backups=ROOT/'backups'/project
+    if os.getenv('AC_REGISTRY'):
+        registry=Path(os.environ['AC_REGISTRY'])
+        require(registry.is_absolute() and project==os.environ['COMPOSE_PROJECT_NAME'],
+                'Unexpected instance registry or project')
+        directory=registry/'runtime'/project
+        backups=registry/'backups'/project
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     pointer=directory/'state.json'
     lock=(directory/'lock').open('w')
@@ -319,6 +325,8 @@ def main(action):
     elif action=='build':
         require(not state.get('pinned'),'Use make update instead of rebuilding a pinned rollback tag')
         run(*COMPOSE,'build','desktop')
+    elif action=='init':
+        initialize()
     elif action=='up':
         # Do not silently replace the installed image when only .env has changed.
         if not output('docker','image','ls','-q',state['image']):

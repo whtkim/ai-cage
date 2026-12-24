@@ -164,9 +164,10 @@ echo '/* user preference */' >> /config/.config/gtk-3.0/gtk.css
     fixture()
     image=lambda:command('docker','image','inspect','--format','{{.Id}}',state()['image'])
     original=image()
-    check(command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']).find('0.7.0')>=0,'original version')
+    version=(root/'VERSION').read_text().strip()
+    check(version in command('docker','image','inspect','--format','{{.Config.Labels}}',state()['image']),'original version')
     # Change the version label in the private copy, not the source checkout.
-    (root/'VERSION').write_text('0.7.0-test\n')
+    (root/'VERSION').write_text(version+'-test\n')
     task('update',UPDATE_MODE='cached')
     check(image()!=original,'independent update image')
     task('rollback')
