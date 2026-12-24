@@ -8,6 +8,9 @@ text = layout.read_text()
 if text.count('  icons:\n') != 1:
     sys.exit(0)
 before, icons = text.split('  icons:\n')
+# XFCE rewrites the initial inline positions as block mappings on logout.
+icons = re.sub(r'^(    "[^"\n]+":)\n      row: (\d+)\n      col: (\d+)$',
+               r'\1 {row: \2, col: \3}', icons, flags=re.M)
 positions = {desktop.parent: (0, 0), desktop / 'Shared': (4, 0)}
 for col, apps in enumerate((['google-chrome', 'code', 'xfce4-terminal'],
                             ['claude', 'chatgpt', 'antigravity'])):

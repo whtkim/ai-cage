@@ -73,3 +73,9 @@ class RegistryTests(unittest.TestCase):
             self.assertIn('claude.desktop": {row: 0, col: 1}',text)
             self.assertIn('antigravity.desktop": {row: 2, col: 1}',text)
             self.assertIn('xfce4-terminal.desktop": {row: 3, col: 0}',text)
+            layout.write_text('configs:\n  icons:\n'
+                              f'    "{dest}/claude.desktop":\n      row: 4\n      col: 0\n'
+                              '    "other":\n      row: 5\n      col: 0\n')
+            subprocess.run(['python3',script,layout,dest],check=True)
+            self.assertIn('claude.desktop": {row: 0, col: 1}',layout.read_text())
+            self.assertIn('"other": {row: 5, col: 0}',layout.read_text())
