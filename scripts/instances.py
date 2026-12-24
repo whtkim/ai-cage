@@ -1,5 +1,6 @@
 """Local instance registry and CLI for AICage."""
 import argparse
+from scripts import credentials, projects
 from contextlib import contextmanager
 import fcntl
 import getpass
@@ -361,6 +362,7 @@ def clone(a):
 
 
 def purge(c):
+    require(not c.get('secret_names'),'Recover and remove registered secrets before purge')
     project=c['project']
     require(c.get('removed'),'Run remove first')
     require(not services().get(project),'Containers still exist')
@@ -403,6 +405,8 @@ def diagnose(c):
 def parser():
     p = argparse.ArgumentParser(prog='aicage')
     sub = p.add_subparsers(dest='op',required=True)
+    credentials.register(sub)
+    projects.register(sub)
     create_parser = sub.add_parser('create')
     create_parser.add_argument('name')
     create_parser.add_argument('--network',choices=['direct','gateway'])
@@ -477,6 +481,9 @@ def execute(a):
     STORE.mkdir(parents=True,exist_ok=True)
     if a.op=='template':
         return template(a)
+    if a.op=='project' and a.operation=='templates':
+        print('\n'.join(projects.TEMPLATES))
+        return
     if a.op=='clone':
         a.source,a.name=a.name,a.destination
         return clone(a)
@@ -532,6 +539,10 @@ def execute(a):
             return save(c)
         require(not c.get('removed'),'Run recover first')
         require(not c.get('copy_pending'),'Incomplete copy: startup blocked')
+        if a.op=='secret':
+            return credentials.handle(c,a,save)
+        if a.op=='project':
+            return projects.handle(c,a)
         if a.op=='doctor':
             return diagnose(c)
         if a.op in ('restore','reset','backup'):

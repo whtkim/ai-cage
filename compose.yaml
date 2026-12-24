@@ -4,10 +4,10 @@ services:
     build:
       context: ./desktop
       args:
-        APP_VERSION: "${APP_VERSION:-0.9.2}"
+        APP_VERSION: "${APP_VERSION:-0.9.4}"
         SOFTWARE: "${AC_SOFTWARE:-base}"
     hostname: "${DESKTOP_HOSTNAME:-aicage}"
-    image: "${AC_IMAGE:-aicage-desktop:0.9.2}"
+    image: "${AC_IMAGE:-aicage-desktop:0.9.4}"
     # Moby default + four namespace rules for the Chrome sandbox.
     security_opt:
       - seccomp=./docker/chrome.json

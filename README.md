@@ -1,4 +1,40 @@
-# AICage 本地桌面 · 0.9.2
+# AICage 本地桌面 · 0.9.4
+
+## 项目初始化与任务
+
+在已启动的 developer 或 full 桌面上，使用对应注册目录执行：
+
+```sh
+./aicage project templates
+./aicage project init studio demo --template python
+./aicage project list studio
+./aicage project run studio demo test
+./aicage project run studio demo start
+```
+
+可选模板为 python、node、go。项目在桌面用户卷 /config/Projects/demo，
+已有同名目录不会被覆盖。项目和任务名以小写字母开头，可包含小写字母、
+数字、下划线和短横线，最长 63 个字符。添加 scripts/build.sh 后可用 run studio demo build。
+任务通过 /bin/sh 以桌面用户身份运行，非交互，不自动注入钥匙串密钥。
+仅执行可信脚本，因为它可以访问该用户的文件和共享目录。
+离线验收：python3 -m scripts.check_projects 本地开发镜像标签。
+
+## macOS 实例凭据
+
+需可用的 macOS 登录钥匙串。示例：
+
+```sh
+./aicage secret set studio DEMO_TOKEN
+./aicage secret list studio
+./aicage secret run studio DEMO_TOKEN -- python3 -c 'import os; print(bool(os.getenv("DEMO_TOKEN")))'
+./aicage secret remove studio DEMO_TOKEN
+```
+
+只在提示时输入值。run 支持逗号分隔的变量名，仅用于可信、非交互、短输出命令。
+密钥经 stdin 传递，新进程及其子进程能读取。输出缓冲至退出后，仅替换原文匹配；
+命令自身仍可能写入日志、文件或发送数据。不要给不可信程序注入密钥。
+模板和克隆不复制此处注册的密钥。完整克隆仍会复制应用自身保存的登录资料。
+先删除密钥再 purge。原有代理配置和第三方桌面登录不在该功能范围内。
 
 ## 软件组合
 
