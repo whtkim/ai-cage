@@ -1,17 +1,79 @@
 #!/bin/bash
 set -eu
+state="$HOME/.config/aicage"
 dest="$HOME/Desktop"
-mkdir -p "$dest" "$HOME/.config/aicage"
+if [[ ${1:-} == prepare ]]; then
+    link="$dest/Shared"
+    if mountpoint -q /mnt/shared; then
+        mkdir -p "$dest"
+        [[ -e $link || -L $link ]] || ln -s /mnt/shared "$link"
+    elif [[ -L $link && $(readlink "$link") == /mnt/shared ]]; then
+        unlink "$link"
+    fi
+fi
+if [[ -e "$state/launchers-v2" ]]; then
+    if [[ ${1:-} == prepare ]]; then
+        for source in /usr/local/share/aicage/*.desktop; do
+            app=${source##*/}
+            target="$dest/$app"
+            stamp="$state/$app.sha256"
+            if [[ -f $target && ! -L $target && -f $stamp ]] &&
+               [[ $(sha256sum "$target" | cut -d' ' -f1) == "$(cat "$stamp")" ]] &&
+               ! cmp -s "$target" "$source"; then
+                install -m755 "$source" "$target"
+                unlink "$state/launchers-v2" 2>/dev/null || true
+            fi
+        done
+    fi
+    exit 0
+fi
+layout="$HOME/.config/xfce4/desktop/icons.screen0.yaml"
+mkdir -p "$dest" "$state" "$(dirname "$layout")"
+apps=(google-chrome code xfce4-terminal)
+for app in claude chatgpt antigravity; do
+    if [[ -s /usr/local/share/aicage/$app.desktop ]]; then apps+=("$app"); fi
+done
+if [[ ${1:-} == prepare ]]; then
+    # Seed the single Webtop X11 screen before xfdesktop reads its layout.
+    if [[ ! -e $layout && ! -L $layout && -z $(find "$dest" -mindepth 1 ! -name Shared -print -quit) ]]; then
+        read -r width height < <(xwininfo -root | awk -v s="${GDK_SCALE:-1}" '/Width:/{w=$2}/Height:/{print int(w/s),int($2/s)}')
+        cat > "$layout" <<YAML
+configs:
+- level: 0
+  monitors:
+  - id: "5709fc3168ec609e37cbc3c8b36fd12a99ff5620"
+    display_name: "screen"
+    geometry: {x: 0, y: 0, width: $width, height: $height}
+  icons:
+    "$HOME": {row: 0, col: 0}
+YAML
+    fi
+    for app in "${apps[@]}"; do
+        target="$dest/$app.desktop"
+        if [[ -e "$state/launchers-v1" ]]; then
+            if [[ $app == antigravity && -f $target && ! -L $target ]] && grep -qx 'Name=Antigravity App' "$target"; then
+                sed -i 's/^Name=Antigravity App$/Name=Antigravity/' "$target"
+            fi
+            continue
+        fi
+        [[ -e $target || -L $target ]] || install -m755 "/usr/local/share/aicage/$app.desktop" "$target"
+    done
+    if [[ -f $layout && ! -L $layout ]]; then
+        python3 /usr/local/share/aicage/layout.py "$layout" "$dest"
+    fi
+    exit 0
+fi
+xfconf-query -c xfce4-desktop -p /desktop-icons/show-tooltips -n -t bool -s false
 for icon in filesystem trash; do
     xfconf-query -c xfce4-desktop -p "/desktop-icons/file-icons/show-$icon" -n -t bool -s false
 done
-for app in google-chrome xfce4-terminal; do
-    shortcut="$dest/$app.desktop"
-    if [[ ! -e $shortcut ]] || { [[ $app == google-chrome && ! -L $shortcut ]] && grep -q '^Name=Google Chrome$' "$shortcut"; }; then
-        install -m755 "/usr/local/share/aicage/$app.desktop" "$shortcut"
-        gio set "$shortcut" metadata::trusted true || true
-        gio set "$shortcut" metadata::xfce-exe-checksum "$(sha256sum "$shortcut" | cut -d' ' -f1)" || true
+for app in "${apps[@]}"; do
+    file="$dest/$app.desktop"
+    if [[ ! -L $file ]] && cmp -s "$file" "/usr/local/share/aicage/$app.desktop"; then
+        sha256sum "$file" | cut -d' ' -f1 > "$state/$app.desktop.sha256"
+        gio set "$file" metadata::trusted true || true
+        gio set "$file" metadata::xfce-exe-checksum "$(sha256sum "$file" | cut -d' ' -f1)" || true
     fi
 done
 xfdesktop --reload
-touch "$HOME/.config/aicage/launchers-v1"
+touch "$state/launchers-v1" "$state/launchers-v2"

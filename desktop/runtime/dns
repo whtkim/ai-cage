@@ -2,5 +2,5 @@
 set -eu
 if [[ ${DNS_IPV4_ONLY:-true} != true ]]; then exec sleep infinity; fi
 exec /usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --no-resolv \
-  --no-hosts --bind-interfaces --listen-address=127.0.0.1 --server=127.0.0.11 \
+  --no-hosts --bind-interfaces --listen-address=127.0.0.1 --server="${AC_DNS:-127.0.0.11}" \
   --filter-AAAA --user=nobody --group=nogroup --pid-file= --log-facility=-

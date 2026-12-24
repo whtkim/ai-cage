@@ -4,33 +4,42 @@ setprop() {
     xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null ||
         xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4"
 }
-setprop xsettings /Xft/DPI int 96
-setprop xsettings /Gdk/WindowScalingFactor int "$scale"
-setprop xsettings /Gtk/CursorThemeSize int "$((24 * scale))"
-theme=Default
-[[ $scale == 2 ]] && theme=Default-xhdpi
-setprop xfwm4 /general/theme string "$theme"
-# Center unpositioned windows of any size, without moving existing windows.
-setprop xfwm4 /general/placement_mode string center
-setprop xfwm4 /general/placement_ratio int 100
+state="$HOME/.config/aicage"
+mkdir -p "$state"
+# Apply scale defaults only on first setup or an explicit scale change.
+if [[ $(cat "$state/scale" 2>/dev/null) != "$scale" ]]; then
+    (
+        set -e
+        setprop xsettings /Xft/DPI int 96
+        setprop xsettings /Gdk/WindowScalingFactor int "$scale"
+        setprop xsettings /Gtk/CursorThemeSize int "$((24 * scale))"
+        theme=Default
+        [[ $scale == 2 ]] && theme=Default-xhdpi
+        setprop xfwm4 /general/theme string "$theme"
+        echo "$scale" > "$state/scale"
+    )
+fi
+if [[ ! -e "$state/placement-v1" ]]; then
+    if ! xfconf-query -c xfwm4 -p /general/placement_ratio >/dev/null 2>&1 || [[ ! -e "$state/dusk-v2" ]]; then
+        setprop xfwm4 /general/placement_mode string center
+        setprop xfwm4 /general/placement_ratio int 100
+    fi
+    touch "$state/placement-v1"
+fi
 if [[ ${INPUT_MODE:-host} == fcitx5 ]]; then
     pgrep -x fcitx5 >/dev/null || fcitx5 -d
 fi
-if [[ ! -f "$HOME/.config/aicage/dusk-v2" ]]; then
+initialize() {
+    [[ -e "$state/$1" ]] && return
     for attempt in {1..10}; do
-        /usr/local/bin/aicage-appearance && break
+        "$2" && return
         sleep 1
     done
-fi
-if [[ ! -f "$HOME/.config/aicage/menu-v3" ]]; then
-    for attempt in {1..10}; do
-        /usr/local/bin/aicage-menu && break
-        sleep 1
-    done
-fi
-if [[ ! -f "$HOME/.config/aicage/launchers-v1" ]]; then
-    /usr/local/bin/aicage-launchers
-fi
+    echo "AICage initialization failed: $2" >&2
+}
+initialize dusk-v2 aicage-appearance
+initialize menu-v3 aicage-menu
+initialize launchers-v2 aicage-launchers
 # Reload only after two consecutive, equal geometry measurements.
 last= prev=
 while sleep 2; do

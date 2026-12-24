@@ -1,9 +1,13 @@
-name: aicage
+name: aicage-v07
 services:
   desktop:
-    build: ./desktop
+    build:
+      context: ./desktop
+      args:
+        APP_VERSION: "${APP_VERSION:-1.2.0}"
+        SOFTWARE: "${AC_SOFTWARE:-base}"
     hostname: "${DESKTOP_HOSTNAME:-aicage}"
-    image: aicage-desktop:local
+    image: "${AC_IMAGE:-aicage-desktop:1.2.0}"
     # Moby default + four namespace rules for the Chrome sandbox.
     security_opt:
       - seccomp=./docker/chrome.json
@@ -47,11 +51,17 @@ services:
       SELKIES_USE_BROWSER_CURSORS: "true"
       SELKIES_ENCODER: "h264enc,jpeg"
       SELKIES_FRAMERATE: "${DESKTOP_FPS:-60},8-120"
-    shm_size: "2gb"
+    cpus: "${CPU_LIMIT:-4}"
+    mem_limit: "${MEM_LIMIT:-6g}"
+    shm_size: "${SHM_SIZE:-2g}"
     volumes:
       - desktop-data:/config
       - desktop-identity:/var/lib/aicage
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
 volumes:
   desktop-data:
+    external: true
+    name: "${AC_HOME:-${COMPOSE_PROJECT_NAME}-home}"
   desktop-identity:
+    external: true
+    name: "${AC_IDENTITY:-${COMPOSE_PROJECT_NAME}-identity}"

@@ -1,4 +1,10 @@
 .env
+/console/node_modules/
+.env.*
+!.env.example
 .DS_Store
 /source/
 .backups/
+/.aicage/
+/backups/
+__pycache__/

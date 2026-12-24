@@ -1,0 +1,85 @@
+/* Common form controls and management dialogs. */
+:root {
+  --surface:var(--page,#fff);--fg:var(--ink,#1b2928);--subtle:var(--quiet,#657774);
+  --edge:var(--line,#e3eae9);--light:var(--rail,#f7f9fa);
+  --accent:var(--brand,#10695e);--selected:var(--tint,#e5f5f0)
+}
+dialog:focus{outline:none}
+:is(button,a,input,select):focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+dialog input:not([type=checkbox]):focus,dialog .picker:is(:focus-visible,[aria-expanded=true]){
+  outline:none;border-color:var(--accent);box-shadow:none
+}
+.search:focus-within{box-shadow:none}
+dialog button.picker,dialog input.picker{
+  display:block;width:100%;min-width:0;border:1px solid var(--stroke,#d6dedd);border-radius:6px;
+  height:36px;color:var(--fg);font-size:13px;font-weight:400;text-align:left;white-space:nowrap;
+  text-overflow:ellipsis;overflow:hidden;padding:0 36px 0 10px;
+  background:var(--surface) url('/icons/chevron-down.svg') no-repeat right 12px center / 14px
+}
+.night dialog .picker{background-image:url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"%3E%3Cpath d="m6 9 6 6 6-6"/%3E%3C/svg%3E')}
+dialog fieldset .picker{margin-top:6px}
+dialog button.picker:not(:disabled):hover{border-color:var(--accent)}
+dialog button.picker:disabled{cursor:not-allowed;background-color:var(--light);opacity:.72}
+:is(#mount,#mountForm,.logTools,#logTools) button.picker{flex:1 1 120px}
+.optionList{
+  position:fixed;z-index:20;overflow:auto;overscroll-behavior:contain;
+  padding:4px;background:var(--surface);color:var(--fg);border-radius:8px;border:1px solid var(--edge);
+  box-shadow:0 6px 24px #0d24261f,0 2px 5px #0d242609;font-size:13px
+}
+.optionList [role=option]{
+  display:flex;align-items:center;gap:6px;min-height:34px;cursor:pointer;padding:6px 10px;
+  border-radius:5px;overflow-wrap:anywhere;line-height:1.45
+}
+.optionList [aria-selected=true]{color:var(--accent);font-weight:550}
+.optionList [aria-selected=true]::after{content:"";width:10px;height:10px;flex:none;margin-left:auto;background:currentColor;mask:url('/icons/check.svg') center / contain no-repeat;scale:1.5}
+.optionList [aria-disabled=true]{opacity:.48;cursor:not-allowed}
+.optionList:not(:has([role=option]:hover)) .highlight,.optionList [aria-disabled=false]:hover{background:var(--selected);color:var(--accent)}
+@media(forced-colors:active){.optionList .highlight,dialog .picker:focus{outline:1px solid Highlight}}
+.probePanel{margin-top:18px}
+.probeTarget,.probeCheck,.probeResult{display:flex;align-items:center;gap:12px;min-width:0}
+.probeTarget{background:var(--light);border-radius:7px;padding:14px}
+.probeTarget img{width:21px;height:21px;opacity:.74}
+.probeTarget strong{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.probeTarget small,.probeCheck small{color:var(--subtle);margin:2px 0 0;font-size:12px}
+.probeTarget span{margin-left:auto;color:var(--accent);font-size:12px;white-space:nowrap}
+dialog form label.probeCheck{display:flex;justify-content:space-between;cursor:pointer;margin:16px 0;padding:0 3px;font-size:14px}
+.probeCheck input[type=checkbox]{flex:none;appearance:none;width:34px;height:20px;padding:3px;margin:0;border:none;border-radius:12px;background:var(--stroke,#cad5d3);cursor:pointer}
+.probeCheck input::after{display:block;content:"";background:#fff;box-shadow:0 1px 3px #10232133;width:14px;height:14px;border-radius:50%}
+.probeCheck input:checked{background:#087b69}
+.probeCheck input:checked::after{transform:translateX(14px)}
+.probeResult{font-size:13px;padding:9px 2px;border-top:1px solid var(--edge);color:var(--fg)}
+.probeResult span{margin-left:auto;color:var(--accent)}
+.probeResult .failed{color:var(--red,#b43626)}
+.probeResult+small{margin-top:8px}
+.fileManager{display:grid;grid-template-columns:224px minmax(0,1fr);margin:18px 0 12px;border-block:1px solid var(--edge);min-height:300px}
+.fileNav{background:var(--light);border-right:1px solid var(--edge);padding:12px 10px;min-width:0}
+.fileNav>small{padding:3px 9px 10px;color:var(--subtle);overflow-wrap:anywhere}
+.fileNav :is(#dirs,#mounts)>div{padding:4px 6px;border-radius:6px;margin-bottom:4px;display:flex;align-items:center;gap:2px}
+.fileNav :is(#dirs,#mounts)>div:has(:is([aria-pressed=true],[aria-current=true])){background:var(--selected);color:var(--accent)}
+.fileNav button,.filePane button{background:none;border:0;height:30px;flex:none;padding:0 6px;min-width:28px}
+.fileNav button:first-child{justify-content:flex-start;min-width:0;flex:1;height:auto;text-align:left;gap:7px;white-space:normal;overflow-wrap:anywhere;font-size:13px;padding:6px 3px}
+.fileNav button:first-child span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileNav img,.filePane img{flex:none;width:16px;height:16px}
+.fileNav button:hover,.filePane button:hover{background:var(--hover,#e9efee);color:var(--accent)}
+.fileNav button:first-child:hover{background:none}
+.filePane{min-width:0;padding-left:16px;overflow-wrap:anywhere}
+.fileHead{display:flex;align-items:center;gap:6px;min-height:52px;border-bottom:1px solid var(--edge)}
+.fileHead b,.fileHead #filePath{flex:1;min-width:0;font-weight:550;font-size:13px}
+.fileHead .access{font-size:11px;background:var(--light);color:var(--subtle);border-radius:4px;padding:3px 6px;flex:none}
+.fileHead .writable{background:var(--selected);color:var(--accent)}
+.filePane .fileEntry{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--edge);padding:6px 0;font-size:13px;min-height:44px}
+.fileEntry>span:first-child,.fileEntry>button:first-child{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;flex:1;text-align:left;white-space:normal;height:auto;padding:5px}
+.fileEntry small{margin-left:auto;flex:none}
+.fileFooter{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fileFooter small{margin:0;font-size:12px}
+.filePane p{color:var(--subtle);text-align:center;padding:52px 0}
+@media(max-width:680px){
+  .fileManager{display:block;min-height:0}
+  .fileNav{padding:8px;border:none}
+  .fileNav>small{padding:0 6px 5px}
+  .fileNav :is(#dirs,#mounts){display:flex;flex-wrap:wrap;gap:4px}
+  .fileNav :is(#dirs,#mounts)>div{max-width:100%;margin:0}
+  .filePane{padding:0;min-height:170px}
+  .fileHead{gap:2px}
+  .fileHead button{width:27px}
+}

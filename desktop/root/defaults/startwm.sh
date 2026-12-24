@@ -33,4 +33,5 @@ END
     if [[ ${INPUT_SYNC:-true} == true ]]; then export GTK_IM_MODULE=aicage; fi
     ;;
 esac
+/usr/local/bin/aicage-launchers prepare
 exec bash /defaults/aicage-base.sh
