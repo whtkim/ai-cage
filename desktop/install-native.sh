@@ -1,13 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 bash /usr/local/sbin/aicage-install-chrome
-# Override only the launcher label; keep the vendor's executable and desktop actions.
-mkdir -p /usr/local/share/applications /usr/local/share/aicage && \
-    sed -E '0,/^Name=Google Chrome$/s/^Name=Google Chrome$/Name=Chrome/; /^Name\[.*\]=Google Chrome$/d' \
-    /usr/share/applications/google-chrome.desktop > /usr/local/share/applications/google-chrome.desktop && \
-    sed 's|^Exec=/usr/bin/google-chrome-stable %U|Exec=/usr/bin/google-chrome-stable --no-first-run %U|' \
-    /usr/local/share/applications/google-chrome.desktop > /usr/local/share/aicage/google-chrome.desktop
-
+bash /usr/local/sbin/aicage-browser-launchers native
 
 bash /usr/local/sbin/aicage-install-vscode
 case "$1" in ai|full) bash /usr/local/sbin/aicage-software ai;; esac

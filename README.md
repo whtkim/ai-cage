@@ -332,6 +332,24 @@ PROXY_HOST 可用宿主机别名或 IPv4；可选 PROXY_USERNAME 和 PROXY_PASSW
 首次登录时 aicage-launchers 会在 /config/Desktop 创建快捷方式；不会在每次重启时恢复用户已删除的图标。
 应用菜单仅显示图标。Chrome 的产品名和浏览器内部品牌不变。
 
+Chrome 和 Chromium 的桌面、菜单及 Chromium 网页入口共用 `aicage-browser`。
+从 GHCR 拉取 1.2.0 后，控制台会在本机构建启动器层。已固定的旧镜像需要更新镜像后才能使用新启动器。
+升级时只迁移与旧模板一致或校验通过的快捷方式，保留已删除和自行编辑的图标。
+
+| 实例配置 | Compose 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `desktop.graphics` | `GRAPHICS_MODE` | `auto` | 自动选择，也可以指定 `software`、`hardware` 或 `default` |
+| `desktop.threads` | `SOFTWARE_RENDER_THREADS` | 1 | llvmpipe 线程数，范围 1 到 16。提高线程数可能改善动画流畅度，同时增加 CPU 占用 |
+| `desktop.fps` | `DESKTOP_FPS` | 30 | Selkies 传输帧率上限，范围 8 到 120，网页自身的绘制帧率独立 |
+
+在控制台停止实例后编辑配置并启动。CLI 创建时可指定 `--graphics auto --threads 1 --fps 30`。
+自动模式要求容器已映射且当前用户可读写 Linux DRM 渲染设备，并在独立临时配置下通过 WebGL 1 和 2 像素检查。
+检测失败时自动使用软件模式。显式硬件模式检测失败会退出，可在桌面终端执行
+`aicage-webgl /usr/bin/chromium` 或 `aicage-webgl /usr/bin/google-chrome-stable` 诊断。
+软件模式设置 `LIBGL_ALWAYS_SOFTWARE` 和 `LP_NUM_THREADS`，使用 `--ignore-gpu-blocklist` 跳过图形兼容性限制。
+遇到渲染异常时选择 `default` 恢复浏览器默认图形策略。各模式沿用个人目录和浏览器沙箱。
+在宿主机运行 `python3 scripts/desktop_usage.py 容器名 --duration 60` 可分组采集 CPU、内存和限流。100% 代表一个 CPU 核，进程 RSS 相加会重复计算共享页。
+
 docker/chrome.json 以 https://github.com/moby/profiles/blob/main/seccomp/default.json 为基础，
 追加 4 条受参数限制的 clone/unshare 规则，让 Chrome 在 amd64/arm64 桌面使用命名空间沙箱。
 规则作用于整个 desktop 容器，未授予 SYS_ADMIN，也未关闭 Chrome 沙箱。升级 Docker 时需复核此配置。

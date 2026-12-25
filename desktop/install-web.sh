@@ -5,10 +5,11 @@ if ! command -v chromium >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chromium
     rm -rf /var/lib/apt/lists/*
 fi
+bash /usr/local/sbin/aicage-browser-launchers public
 launcher() {
     local target="/usr/local/share/aicage/$1.desktop"
     printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$2" "Icon=$3" \
-        "Exec=/usr/bin/chromium --no-first-run $4" 'Terminal=false' > "$target"
+        "Exec=/usr/local/bin/aicage-browser /usr/bin/chromium --no-first-run $4" 'Terminal=false' > "$target"
 }
 launcher google-chrome Chromium chromium '%U'
 launcher code 'VS Code' applications-development '--app=https://vscode.dev/'

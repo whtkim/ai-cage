@@ -10,6 +10,17 @@ if [[ ${1:-} == prepare ]]; then
     elif [[ -L $link && $(readlink "$link") == /mnt/shared ]]; then
         unlink "$link"
     fi
+    # Older homes lack checksums. Only migrate an exact pre-wrapper template.
+    if [[ -e $state/launchers-v1 && ! -e $state/launchers-v2 ]]; then
+        for source in /usr/local/share/aicage/*.desktop; do
+            target="$dest/${source##*/}"
+            if [[ -f $target && ! -L $target ]] &&
+               grep -q '^Exec=/usr/local/bin/aicage-browser ' "$source" &&
+               sed 's|^Exec=/usr/local/bin/aicage-browser |Exec=|' "$source" | cmp -s - "$target"; then
+                install -m755 "$source" "$target"
+            fi
+        done
+    fi
 fi
 if [[ -e "$state/launchers-v2" ]]; then
     if [[ ${1:-} == prepare ]]; then

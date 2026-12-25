@@ -19,7 +19,10 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv('AICAGE_HOME', '~/.aicage')).expanduser().resolve()
 STORE = HOME / 'instances'
+GRAPHICS_DEFAULTS = dict(graphics='auto', threads='1', fps='30')
 FIELDS = {'resources.cpu':'CPU_LIMIT', 'resources.memory':'MEM_LIMIT',
+          'desktop.graphics':'GRAPHICS_MODE', 'desktop.threads':'SOFTWARE_RENDER_THREADS',
+          'desktop.fps':'DESKTOP_FPS',
           'resources.shm_size':'SHM_SIZE', 'desktop.scale':'DESKTOP_SCALE',
           'desktop.timezone':'TZ', 'desktop.language':'DESKTOP_LANG'}
 ACTIONS = {'start':'up', 'stop':'down', 'open':'open', 'shell':'shell',
@@ -38,6 +41,14 @@ def lock(path):
         yield
 
 
+def validate_graphics(d):
+    require(d['graphics'] in ('auto','software','hardware','default'), 'Invalid graphics mode')
+    for key,low,high in [('threads',1,16),('fps',8,120)]:
+        value=d[key]
+        require(isinstance(value,str) and re.fullmatch('[1-9][0-9]{0,2}',value)
+                and low <= int(value) <= high, f'Invalid {key} ({low}-{high})')
+
+
 def validate(c):
     require(re.fullmatch('[a-z][a-z0-9-]{0,29}', c['name']), 'Invalid name')
     require(re.fullmatch('ac8-'+c['name']+'-[0-9a-f]{12}',c['project']), 'Invalid project')
@@ -48,6 +59,9 @@ def validate(c):
     if c['proxy_host'] != 'host.docker.internal':
         ipaddress.IPv4Address(c['proxy_host'])
     r,d = c['resources'],c['desktop']
+    for key,value in GRAPHICS_DEFAULTS.items():
+        d.setdefault(key,value)
+    validate_graphics(d)
     require(re.fullmatch(r'\d+(\.\d+)?',r['cpu']) and 0 < float(r['cpu']) <= 256, 'Invalid CPU')
     for key in ('memory','shm_size'):
         require(re.fullmatch('[1-9][0-9]*[mg]',r[key]), 'Expected size like 512m or 4g')
@@ -110,6 +124,8 @@ def create(a, seed=None):
                  network=a.network,proxy_host=a.proxy_host,proxy_port=a.proxy_port,
                  resources=dict(cpu=a.cpu or '2',memory=a.memory or '4g',shm_size=a.shm_size or '1g'),
                  desktop=dict(timezone=a.timezone or 'Asia/Shanghai',language=a.language or 'en_US.UTF-8',scale=a.scale or '2'))
+        for key,value in GRAPHICS_DEFAULTS.items():
+            c['desktop'][key]=getattr(a,key,None) or value
         if getattr(a,'software',None):
             c['software']=a.software
         if getattr(a,'image_source',None):
@@ -123,7 +139,7 @@ def create(a, seed=None):
                 require(a.proxy or a.proxy_port is not None,'Specify a destination --proxy or --proxy-port')
             for field in FIELDS:
                 group,key=field.split('.')
-                if getattr(a,key) is None:
+                if getattr(a,key,None) is None and key in seed[group]:
                     c[group][key]=seed[group][key]
             if getattr(a,'mode',None)=='full':
                 c['copy_pending']=True
@@ -162,7 +178,7 @@ def environment(c):
                RESTART_POLICY='no')
     for field,key in FIELDS.items():
         section,sub = field.split('.')
-        env[key] = c[section][sub]
+        env[key] = c[section][sub] if sub in c[section] else GRAPHICS_DEFAULTS[sub]
     env['AC_SOFTWARE']=c.get('software','base')
     env['AC_IMAGE_SOURCE']=c.get('image_source','local')
     if ts.enabled(c):
@@ -520,6 +536,9 @@ def parser():
     create_parser.add_argument('--memory')
     create_parser.add_argument('--shm-size')
     create_parser.add_argument('--scale')
+    create_parser.add_argument('--graphics',choices=['auto','software','hardware','default'])
+    create_parser.add_argument('--threads')
+    create_parser.add_argument('--fps')
     create_parser.add_argument('--timezone')
     create_parser.add_argument('--language')
     create_parser.add_argument('--start',action='store_true')

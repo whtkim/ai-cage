@@ -12,6 +12,7 @@ FACTORY = dict(template='base', network='direct', cpu=2, memory=4, shm=1,
                enabled=False, at='02:00', keep=7)
 FACTORY['proxy-port'] = 10808
 FACTORY['imageSource'] = 'ghcr'
+FACTORY.update(core.GRAPHICS_DEFAULTS)
 
 
 def validate(values):
@@ -29,6 +30,7 @@ def validate(values):
     if (type(values['enabled']) is not bool or not isinstance(values['at'],str)
             or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',values['at'])):
         raise ValueError('备份计划无效')
+    core.validate_graphics(values)
     zone = values['timezone']
     if not isinstance(zone,str) or not 1 <= len(zone) <= 80:
         raise ValueError('时区无效')
@@ -46,6 +48,8 @@ def read():
     values = json.loads(path.read_text())
     if isinstance(values, dict):
         values.setdefault('imageSource', 'local')
+        for key,value in core.GRAPHICS_DEFAULTS.items():
+            values.setdefault(key,value)
     return validate(values)
 
 
@@ -63,4 +67,5 @@ def creation_args(data):
     values = validate({k:data.get(k, v) for k,v in FACTORY.items()})
     return ['--image-source',values['imageSource'],'--language',values['language'],'--timezone',values['timezone'],
             '--scale',values['scale'],'--shm-size',str(values['shm'])+'g',
+            '--graphics',values['graphics'],'--threads',values['threads'],'--fps',values['fps'],
             '--initial-plan',json.dumps({k:values[k] for k in ('enabled','at','keep')})]

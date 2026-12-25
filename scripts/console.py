@@ -418,6 +418,7 @@ def display_config(c):
     desktop = c['desktop']
     return dict(timezone=desktop['timezone'], language=desktop['language'],
                 scale=desktop['scale'],
+                **{k:desktop[k] for k in core.GRAPHICS_DEFAULTS if k in desktop},
                 proxy_port=c['proxy_port'] if c['network']=='gateway' and not ts.enabled(c) else None)
 
 

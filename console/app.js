@@ -76,6 +76,7 @@ function rowData(r){
     state:pending.has(r.project)?'busy':({running:'on',stopped:'off',removed:'trash',partial:'error',busy:'busy'})[r.state],
     cpu:r.resources.cpu,ram:r.resources.memory,shm:r.resources.shm_size,
     zone:r.config.timezone,scale:r.config.scale,language:r.config.language,
+    graphics:r.config.graphics,threads:r.config.threads,fps:r.config.fps,
     paper:Math.max(0,['full','developer','ai','base'].indexOf(r.software)),
     auto:!!plan.enabled,at:plan.at||'02:00',keep:plan.keep||7,
     upstream:r.net.upstream||'socks5',host:r.net.host||'host.docker.internal',
@@ -205,6 +206,7 @@ function manage(r){
     [t('共享内存','Shared memory'),size(r.shm)],[title('mode'),title(r.mode)],
     ...(r.upstream==='tailscale'?[[title('upstream'),'Tailscale'],[title('exitNode'),esc(r.exitNode||'–')],[title('killSwitch'),t('开启','On')],[title('allowLAN'),t('关闭','Off')]]:r.mode==='gateway'?[[title('profile'),esc(r.profile||title('manual'))],[title('host'),esc(r.host)],[title('proxyPort'),r.proxyPort]]:[]),
     [title('language'),r.language],[title('scale'),r.scale+'×'],[title('zone'),esc(r.zone)],
+    [title('graphics'),title('graphics_'+r.graphics)],[title('threads'),r.threads],[title('fps'),r.fps],
     [title('auto'),r.auto?esc(r.at)+' · '+title('keep')+' '+r.keep:t('关闭','Off')]
   ]
   panel.innerHTML=`<div class="line"><h2 id="panel-title">${title('manage')}</h2>${tool('close')}</div>

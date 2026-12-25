@@ -12,9 +12,21 @@ class RegistryTests(unittest.TestCase):
     def test_old_preferences(self):
         values = defaults.FACTORY.copy()
         del values['imageSource']
+        for field in instances.GRAPHICS_DEFAULTS:
+            del values[field]
         with tempfile.TemporaryDirectory() as root, patch.object(instances,'HOME',Path(root)):
             (Path(root)/'console-defaults.json').write_text(json.dumps(values))
             self.assertEqual(defaults.read()['imageSource'],'local')
+            self.assertEqual(defaults.read()['fps'],'30')
+
+    def test_graphics(self):
+        settings = dict(threads='1',fps='24',graphics='software')
+        args = defaults.creation_args(settings)
+        for key,value in settings.items():
+            self.assertEqual(args[args.index('--'+key)+1],value)
+        for bad in [dict(threads='0'),dict(fps='121'),dict(graphics='other'),dict(fps=30)]:
+            with self.assertRaises(ValueError):
+                defaults.creation_args(bad)
 
     def test_untrusted_template(self):
         for template in ['custom','../full','base:latest']:
@@ -26,12 +38,15 @@ class RegistryTests(unittest.TestCase):
     def test_release_labels(self, inspect, run):
         labels = {'io.aicage.software':'base','io.aicage.distribution':'public',
                   'org.opencontainers.image.version':'1.2.0'}
-        inspect.return_value = json.dumps([dict(Config=dict(Labels=labels),Id='immutable',Os='linux')])
+        metadata = json.dumps([dict(Config=dict(Labels=labels),Id='immutable',Os='linux',
+                                    RepoDigests=['ghcr.io/whtkim/ai-cage@sha256:123'])])
+        inspect.side_effect = [metadata,metadata,'derived']
         stages = []
         with self.assertRaises(ValueError):
             registry.prepare('1.2.0','developer','ghcr',stages.append)
         run.assert_called_once()
-        self.assertEqual(registry.prepare('1.2.0','base','ghcr',stages.append),'immutable')
+        self.assertEqual(registry.prepare('1.2.0','base','ghcr',stages.append),'derived')
+        self.assertIn('graphics', run.call_args_list[-2].args[0])
         self.assertEqual(stages[:2],['pull','verify'])
 
     @patch.object(instances,'task')

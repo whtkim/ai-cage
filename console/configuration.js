@@ -1,4 +1,7 @@
 Object.assign(words,{
+  graphics:['图形渲染','Graphics'],threads:['软件渲染线程数','Software threads'],fps:['帧率上限 (FPS)','Frame limit (FPS)'],
+  graphics_auto:['自动','Automatic'],graphics_software:['软件渲染','Software'],
+  graphics_hardware:['硬件渲染','Hardware'],graphics_default:['浏览器默认','Browser default'],
   upstream:['网关类型','Gateway type'],socks5:['SOCKS5','SOCKS5'],tailscale:['Tailscale Exit Node','Tailscale Exit Node'],
   exitNode:['出口节点','Exit node'],killSwitch:['断网保护','Kill switch'],allowLAN:['允许访问本地网络','Local network access'],
   login:['登录 / 加载节点','Connect / load nodes'],cancelLogin:['结束登录会话','End session'],
@@ -7,6 +10,7 @@ Object.assign(words,{
 })
 function fromDefaults(d){
   return {template:d.template,mode:d.network,cpu:d.cpu,ram:d.memory,shm:d.shm,language:d.language,zone:d.timezone,
+    graphics:d.graphics,threads:d.threads,fps:d.fps,
     scale:d.scale,auto:d.enabled,at:d.at,keep:d.keep,proxyPort:d['proxy-port'],sourceType:d.imageSource}
 }
 async function configure(action,r,template){
@@ -61,6 +65,9 @@ async function configure(action,r,template){
       num('shm',cfg.shm)
     }
     select('scale',[['1','1×'],['2','2× Retina']])
+    select('graphics',['auto','software','hardware','default'].map(value=>[value,title('graphics_'+value)]))
+    num('threads',cfg.threads,16)
+    input('fps','required type="number" min="8" max="120"')
     select('language',[['en_US.UTF-8','English'],['zh_CN.UTF-8','简体中文']])
     input('zone','required data-choices="zones"')
     fields.push('<datalist id="zones">'+zones.map(z=>`<option value="${esc(z)}">${esc(z)}</option>`).join('')+'</datalist>')
@@ -87,7 +94,7 @@ async function configure(action,r,template){
       const values={template:data.template,network:data.mode,cpu:Number(data.cpu),memory:Number(data.ram),
         shm:Number(data.shm),language:data.language,timezone:data.zone,scale:data.scale,enabled:!!data.auto,
         at:f.at.value,keep:Number(f.keep.value),'proxy-port':Number(f.proxyPort.value)||preferences.factory['proxy-port'],
-        imageSource:data.sourceType}
+        imageSource:data.sourceType,graphics:data.graphics,threads:data.threads,fps:data.fps}
       if(global){
         await request('action',{action:'defaults',values,before:preferences.values})
         preferences.values=values
@@ -100,7 +107,7 @@ async function configure(action,r,template){
         ...upstream,proxyPort:data.proxyPort?Number(data.proxyPort):undefined})
     }else if(edit){
       const names={cpu:'resources.cpu',ram:'resources.memory',shm:'resources.shm_size',zone:'desktop.timezone',
-        language:'desktop.language',scale:'desktop.scale'}
+        language:'desktop.language',scale:'desktop.scale',graphics:'desktop.graphics',threads:'desktop.threads',fps:'desktop.fps'}
       const before={},changes={}
       for(const [key,field] of Object.entries(names)){
         if(String(r[key])===data[key].trim())continue

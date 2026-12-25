@@ -21,11 +21,13 @@ def prepare(version, template, source, progress):
             or labels.get('org.opencontainers.image.version') != version or image['Os'] != 'linux'):
         raise ValueError('Unexpected GHCR image metadata')
     digest = image['Id']
-    if source == 'native':
+    if source in ('native','ghcr'):
         parent = next(item for item in image['RepoDigests'] if item.startswith('ghcr.io/whtkim/ai-cage@sha256:'))
-        target = 'aicage-native:' + version + '-' + template
+        stage = 'native' if source == 'native' else 'graphics'
+        target = 'aicage-' + stage + ':' + version + '-' + template
         progress('build')
-        sp.run(['docker', 'build', '-f', 'desktop/Native.Dockerfile', '--build-arg', 'DESKTOP_IMAGE='+parent,
+        sp.run(['docker', 'build', '-f', 'desktop/Native.Dockerfile', '--target', stage,
+                '--build-arg', 'DESKTOP_IMAGE='+parent,
                 '--build-arg', 'SOFTWARE='+template, '-t', target, 'desktop'], check=True, timeout=3600)
         digest = sp.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', target],
                                  text=True, timeout=30).strip()

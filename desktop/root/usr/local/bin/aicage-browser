@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+browser=$1
+shift
+mode=${GRAPHICS_MODE:-auto}
+threads=${SOFTWARE_RENDER_THREADS:-1}
+case "$threads" in [1-9]|1[0-6]) ;; *) echo 'Expected 1-16 software threads' >&2; exit 2;; esac
+case "$mode" in
+    auto|hardware)
+        for node in /dev/dri/renderD*; do
+            if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ] &&
+               /usr/local/bin/aicage-webgl "$browser" --hardware; then
+                exec "$browser" "$@"
+            fi
+        done
+        if [ "$mode" = hardware ]; then
+            echo 'No working hardware WebGL renderer. Select auto or software.' >&2
+            exit 1
+        fi
+        mode=software ;;
+    default|software) ;;
+    *) echo 'Invalid GRAPHICS_MODE' >&2; exit 2 ;;
+esac
+if [ "$mode" = software ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="$threads"
+    set -- --ignore-gpu-blocklist "$@"
+fi
+exec "$browser" "$@"

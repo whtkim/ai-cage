@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+menu=/usr/local/share/applications
+templates=/usr/local/share/aicage
+mkdir -p "$menu" "$templates"
+
+# Webtop's wrapped-chromium can disable the sandbox. Use Debian's binary.
+if [[ -f /usr/share/applications/chromium.desktop ]]; then
+    sed 's|^Exec=[^ ]*|Exec=/usr/local/bin/aicage-browser /usr/bin/chromium|' \
+        /usr/share/applications/chromium.desktop > "$menu/chromium.desktop"
+fi
+if [[ $1 == native ]]; then
+    sed -E '0,/^Name=Google Chrome$/s/^Name=Google Chrome$/Name=Chrome/
+            /^Name\[.*\]=Google Chrome$/d
+            s|^Exec=/usr/bin/google-chrome-stable\b|Exec=/usr/local/bin/aicage-browser /usr/bin/google-chrome-stable|' \
+        /usr/share/applications/google-chrome.desktop > "$menu/google-chrome.desktop"
+    sed '/^Exec=/s|google-chrome-stable %U$|google-chrome-stable --no-first-run %U|' \
+        "$menu/google-chrome.desktop" > "$templates/google-chrome.desktop"
+    grep -qx 'Exec=/usr/local/bin/aicage-browser /usr/bin/google-chrome-stable --no-first-run %U' \
+        "$templates/google-chrome.desktop"
+fi
